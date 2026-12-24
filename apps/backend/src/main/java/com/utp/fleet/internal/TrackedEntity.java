@@ -28,6 +28,7 @@ class TrackedEntity {
     @Enumerated(EnumType.STRING)
     private Status status = Status.ACTIVE;
     private Float speedLimitKmh;
+    private Integer offlineAfterMinutes;
     private Instant createdAt;
     @OneToOne(mappedBy = "entity", cascade = CascadeType.ALL)
     private Vehicle vehicle;
@@ -49,6 +50,7 @@ class TrackedEntity {
     void update(EntityDetails details) {
         name = details.name();
         speedLimitKmh = details.speedLimitKmh();
+        offlineAfterMinutes = details.offlineAfterMinutes();
         if (vehicle != null) {
             vehicle.plate = details.vehicle().plate().strip().toUpperCase();
             vehicle.make = details.vehicle().make();
@@ -73,7 +75,7 @@ class TrackedEntity {
     }
 
     EntityView toView() {
-        return new EntityView(id, type.name(), name, status.name(), speedLimitKmh,
+        return new EntityView(id, type.name(), name, status.name(), speedLimitKmh, offlineAfterMinutes,
                 vehicle == null ? null : new EntityDetails.Vehicle(vehicle.plate, vehicle.make, vehicle.model));
     }
 

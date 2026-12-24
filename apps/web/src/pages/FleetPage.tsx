@@ -9,6 +9,7 @@ export type Entity = {
   name: string
   status: 'ACTIVE' | 'ARCHIVED'
   speedLimitKmh: number | null
+  offlineAfterMinutes: number | null
   vehicle: { plate: string; make: string | null; model: string | null } | null
 }
 
@@ -18,10 +19,11 @@ export function useEntities() {
   return useQuery({ queryKey: [id, 'entities'], queryFn: () => api<Entity[]>('/entities') })
 }
 
-function toBody({ name, speedLimitKmh, plate, make, model }: Record<string, string>) {
+function toBody({ name, speedLimitKmh, offlineAfterHours, plate, make, model }: Record<string, string>) {
   return {
     name,
     speedLimitKmh: speedLimitKmh ? Number(speedLimitKmh) : null,
+    offlineAfterMinutes: offlineAfterHours ? Math.round(Number(offlineAfterHours) * 60) : null,
     vehicle: plate === undefined ? null : { plate, make: make || null, model: model || null },
   }
 }
@@ -109,6 +111,15 @@ export function FleetPage() {
               </>
             )}
             <Input label="Limite de velocidade (km/h)" name="speedLimitKmh" type="number" min={1} defaultValue={editing?.speedLimitKmh ?? ''} />
+            <Input
+              label="Alertar se não comunicar durante (horas). Vazio: 2 com a ignição ligada, 24 desligada"
+              name="offlineAfterHours"
+              type="number"
+              min={0.25}
+              max={720}
+              step={0.25}
+              defaultValue={editing?.offlineAfterMinutes ? editing.offlineAfterMinutes / 60 : ''}
+            />
             <div className="flex gap-2">
               <Button type="submit" disabled={save.isPending}>
                 Guardar

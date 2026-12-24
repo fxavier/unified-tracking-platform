@@ -4,13 +4,17 @@
 
 **Blocked by:** 11 (Crossing alerts with active hours)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** `../PRD.md`, user stories 18-20, 24, 25
 
-- [ ] The default is 2 hours of silence with ignition on, and 24 hours with ignition off or unknown
-- [ ] A manager can set a different threshold for one entity
-- [ ] The alert resolves when a position arrives, and shows when it started and ended
-- [ ] Going silent again raises a new alert
-- [ ] At most one offline alert per entity is unresolved, even if the check runs twice at once
-- [ ] Acknowledging does not resolve it
+- [x] The default is 2 hours of silence with ignition on, and 24 hours with ignition off or unknown
+- [x] A manager can set a different threshold for one entity
+- [x] The alert resolves when a position arrives, and shows when it started and ended
+- [x] Going silent again raises a new alert
+- [x] At most one offline alert per entity is unresolved, even if the check runs twice at once
+- [x] Acknowledging does not resolve it
+
+## Comments
+
+2026-12-24: Verified by HTTP tests and in Chrome with a real Traccar. Silence counts from the last position received, late ones included, or from when the present tracker was assigned if that is later. An entity that has never reported, or has no tracker, is not offline. Removing the tracker ends the alert. The alert starts at the moment the allowed silence was over.

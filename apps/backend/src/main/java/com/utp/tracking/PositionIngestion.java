@@ -30,16 +30,18 @@ public class PositionIngestion {
 
     private final SourceDirectory sources;
     private final List<PositionBatchProcessor> processors;
+    private final ConditionMonitor conditions;
     private final JdbcClient jdbc;
     private final TransactionTemplate transaction;
     private final JsonMapper json;
     private final Clock clock;
     private final Counter unknown;
 
-    PositionIngestion(SourceDirectory sources, List<PositionBatchProcessor> processors, JdbcClient jdbc,
-            TransactionTemplate transaction, JsonMapper json, Clock clock, MeterRegistry metrics) {
+    PositionIngestion(SourceDirectory sources, List<PositionBatchProcessor> processors, ConditionMonitor conditions,
+            JdbcClient jdbc, TransactionTemplate transaction, JsonMapper json, Clock clock, MeterRegistry metrics) {
         this.sources = sources;
         this.processors = processors;
+        this.conditions = conditions;
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.json = json;
@@ -71,20 +73,23 @@ public class PositionIngestion {
             }
         }
         byEntity.forEach((entityId, incoming) -> {
-            // One transaction at a time per entity. A row lock would not cover the very first position.
-            jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))").param(entityId.toString())
-                    .query((row, number) -> 0).single();
+            conditions.lock(entityId);
             var latest = jdbc.sql("SELECT recorded_at FROM latest_position WHERE entity_id = ?").param(entityId)
                     .query(Timestamp.class).optional().map(Timestamp::toInstant).orElse(Instant.MIN);
-            var fresh = incoming.stream()
+            var stored = incoming.stream()
                     .sorted(Comparator.comparing(IncomingPosition::recordedAt))
                     .filter(position -> insert(sourceId, entityId, position, now))
+                    .toList();
+            var fresh = stored.stream()
                     .filter(position -> position.recordedAt().isAfter(latest))
                     .toList();
             if (!fresh.isEmpty()) {
                 updateLatest(sourceId, entityId, fresh.getLast(), now);
                 var positions = fresh.stream().map(position -> toPosition(entityId, position)).toList();
                 processors.forEach(processor -> processor.process(entityId, positions));
+            }
+            if (!stored.isEmpty()) {
+                conditions.heard(entityId, now);
             }
         });
     }
@@ -132,8 +137,8 @@ public class PositionIngestion {
         // Replaces every column, so an old speed or battery level never stays beside a new location.
         jdbc.sql("""
                         INSERT INTO latest_position (entity_id, organization_id, source_id, recorded_at, received_at, location,
-                            accuracy_meters, speed_kmh, heading, battery_percentage, ignition)
-                        VALUES (?, ?, ?, ?, ?, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, ?, ?, ?, ?, ?)
+                            accuracy_meters, speed_kmh, heading, battery_percentage, ignition, last_received_at)
+                        VALUES (?, ?, ?, ?, ?, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT (entity_id) DO UPDATE SET source_id = EXCLUDED.source_id,
                             recorded_at = EXCLUDED.recorded_at, received_at = EXCLUDED.received_at,
                             location = EXCLUDED.location, accuracy_meters = EXCLUDED.accuracy_meters,
@@ -143,7 +148,7 @@ public class PositionIngestion {
                         """)
                 .params(entityId, Tenant.id(), sourceId, Timestamp.from(position.recordedAt()), Timestamp.from(now),
                         position.longitude(), position.latitude(), position.accuracyMeters(), position.speedKmh(),
-                        position.heading(), position.batteryPercentage(), position.ignition())
+                        position.heading(), position.batteryPercentage(), position.ignition(), Timestamp.from(now))
                 .update();
     }
 

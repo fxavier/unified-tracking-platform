@@ -18,6 +18,7 @@ type Alert = {
 const types: Record<string, string> = {
   GEOFENCE_ENTERED: 'Entrou na geocerca',
   GEOFENCE_EXITED: 'Saiu da geocerca',
+  OFFLINE: 'Sem comunicar',
 }
 
 export function AlertsPage() {
