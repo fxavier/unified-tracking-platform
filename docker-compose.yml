@@ -68,6 +68,8 @@ services:
       UTP_KEYCLOAK_URL: http://keycloak:8080/auth
       UTP_KEYCLOAK_CLIENT_SECRET: utp-backend
       UTP_TRACCAR_SECRET: utp-traccar
+      UTP_TRACCAR_URL: http://traccar:8082
+      UTP_TRACCAR_TOKEN: utp-traccar-service-token
       UTP_SMTP_HOST: mail
     ports: ["127.0.0.1:8081:8080"]
     depends_on:

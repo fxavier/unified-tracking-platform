@@ -49,17 +49,25 @@ public class PositionIngestion {
         this.unknown = metrics.counter("utp.positions.unknown_source");
     }
 
-    public void ingest(List<IncomingPosition> positions) {
-        positions.stream()
-                .collect(Collectors.groupingBy(position -> List.of(position.provider(), position.externalId())))
-                .forEach((key, batch) -> sources.find(key.getFirst(), key.getLast()).ifPresentOrElse(
-                        source -> Tenant.runAs(source.organizationId(), () ->
-                                transaction.executeWithoutResult(status -> store(source.sourceId(), batch))),
-                        // Nothing about it is kept, because it belongs to nobody.
-                        () -> unknown.increment(batch.size())));
+    /** @return how many were new to UTP */
+    public int ingest(List<IncomingPosition> positions) {
+        int stored = 0;
+        var batches = positions.stream()
+                .collect(Collectors.groupingBy(position -> List.of(position.provider(), position.externalId())));
+        for (var batch : batches.entrySet()) {
+            var source = sources.find(batch.getKey().getFirst(), batch.getKey().getLast());
+            if (source.isPresent()) {
+                stored += Tenant.callAs(source.get().organizationId(), () ->
+                        transaction.execute(status -> store(source.get().sourceId(), batch.getValue())));
+            } else {
+                // Nothing about it is kept, because it belongs to nobody.
+                unknown.increment(batch.getValue().size());
+            }
+        }
+        return stored;
     }
 
-    private void store(UUID sourceId, List<IncomingPosition> batch) {
+    private int store(UUID sourceId, List<IncomingPosition> batch) {
         var now = clock.instant();
         // Sorted by entity, so that two transactions always take the locks below in the same order.
         var byEntity = new TreeMap<UUID, List<IncomingPosition>>();
@@ -72,11 +80,13 @@ public class PositionIngestion {
                 quarantine(sourceId, position, problem == null ? "NO_ASSIGNMENT" : problem, now);
             }
         }
-        byEntity.forEach((entityId, incoming) -> {
+        int total = 0;
+        for (var entry : byEntity.entrySet()) {
+            var entityId = entry.getKey();
             conditions.lock(entityId);
             var latest = jdbc.sql("SELECT recorded_at FROM latest_position WHERE entity_id = ?").param(entityId)
                     .query(Timestamp.class).optional().map(Timestamp::toInstant).orElse(Instant.MIN);
-            var stored = incoming.stream()
+            var stored = entry.getValue().stream()
                     .sorted(Comparator.comparing(IncomingPosition::recordedAt))
                     .filter(position -> insert(sourceId, entityId, position, now))
                     .toList();
@@ -91,7 +101,9 @@ public class PositionIngestion {
             if (!stored.isEmpty()) {
                 conditions.heard(entityId, now);
             }
-        });
+            total += stored.size();
+        }
+        return total;
     }
 
     private static String problemWith(IncomingPosition position, Instant now) {

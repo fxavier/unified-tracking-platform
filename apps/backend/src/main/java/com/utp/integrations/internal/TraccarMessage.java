@@ -17,7 +17,8 @@ record TraccarMessage(Position position, Device device) {
     record Device(long id, String uniqueId) {
     }
 
-    record Position(OffsetDateTime fixTime, boolean valid, double latitude, double longitude, double altitude,
+    /** @param serverTime when Traccar received it; absent from what it forwards */
+    record Position(OffsetDateTime fixTime, OffsetDateTime serverTime, boolean valid, double latitude, double longitude, double altitude,
             double speed, double course, double accuracy, Map<String, Object> attributes) {
 
         IncomingPosition toIncoming(String uniqueId) {

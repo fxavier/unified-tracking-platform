@@ -2,6 +2,7 @@ package com.utp.fleet;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -27,6 +28,15 @@ public class SourceDirectory {
     public Optional<Source> find(String provider, String externalId) {
         return jdbc.sql("SELECT organization_id, source_id FROM source_directory WHERE provider = ? AND external_id = ?")
                 .params(provider, externalId).query(Source.class).optional();
+    }
+
+    /** Every registered identifier of a provider, whichever organization it belongs to. */
+    public List<String> externalIds(String provider) {
+        return jdbc.sql("SELECT external_id FROM source_directory WHERE provider = ?").param(provider).query(String.class).list();
+    }
+
+    public Instant registeredAt(UUID sourceId) {
+        return jdbc.sql("SELECT created_at FROM tracking_source WHERE id = ?").param(sourceId).query(Timestamp.class).single().toInstant();
     }
 
     public Optional<UUID> entityAt(UUID sourceId, Instant moment) {

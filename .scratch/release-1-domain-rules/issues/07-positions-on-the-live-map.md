@@ -19,3 +19,5 @@
 ## Comments
 
 2026-12-24: Verified by HTTP tests, with a payload captured from Traccar 6.16, and in Chrome with a real Traccar: new positions appear within 5 seconds. Three findings: Traccar forwards position id 0, so UTP derives its own event id from the content; the 'since' parameter of 1.2.0 §7 was left out because one organization's entities fit in one small response; and Traccar's forward retries crash once a tracker has disconnected, so positions sent while UTP is down are recovered only by reconciliation (built with ticket 16).
+
+2026-12-24: The gap above is closed. Reconciliation (TASK-074) reads Traccar's copy every 10 minutes. With a real Traccar, 5 positions sent while the backend was stopped arrived 30 seconds after it was back. Trackers registered in UTP are now also registered in Traccar.

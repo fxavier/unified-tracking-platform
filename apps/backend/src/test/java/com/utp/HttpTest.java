@@ -57,6 +57,8 @@ abstract class HttpTest {
                     MountableFile.forHostPath("../../infrastructure/docker/postgres/00-roles.sql"),
                     "/docker-entrypoint-initdb.d/00-roles.sql");
 
+    static final FakeTraccar TRACCAR = new FakeTraccar();
+
     static {
         POSTGRES.start();
     }
@@ -67,6 +69,8 @@ abstract class HttpTest {
         registry.add("spring.datasource.password", () -> "utp_app");
         registry.add("spring.flyway.password", POSTGRES::getPassword);
         registry.add("utp.public-url", () -> "http://localhost:8080/");
+        registry.add("utp.traccar.url", TRACCAR::url);
+        registry.add("utp.traccar.token", () -> FakeTraccar.TOKEN);
         registry.add("utp.traccar.secret", () -> TRACCAR_SECRET);
         // Tests start scheduled work themselves.
         registry.add("utp.jobs.initial-delay", () -> "P1D");
@@ -121,6 +125,7 @@ abstract class HttpTest {
     @AfterEach
     void returnToThePresent() {
         clock.reset();
+        TRACCAR.down = false;
     }
 
     record Session(UUID organizationId, UUID userId, String token) {

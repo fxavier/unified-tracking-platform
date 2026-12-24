@@ -83,6 +83,8 @@ utp:
   public-url: ${UTP_PUBLIC_URL:http://localhost:8080/}
   mail-from: ${UTP_MAIL_FROM:utp@utp.local}
   traccar:
+    url: ${UTP_TRACCAR_URL:http://localhost:8082}
+    token: ${UTP_TRACCAR_TOKEN}
     secret: ${UTP_TRACCAR_SECRET}
   keycloak:
     url: ${UTP_KEYCLOAK_URL:http://localhost:8080/auth}
