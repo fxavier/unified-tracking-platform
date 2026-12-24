@@ -1,5 +1,6 @@
 package com.utp.organization;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -21,6 +22,8 @@ public interface IdentityProvider {
 
     /** Makes the person set up a second factor at the next sign-in, unless they already have one. */
     void requireSecondFactor(UUID userId);
+
+    List<Person> members(UUID organizationId);
 
     Optional<Person> find(UUID userId);
 }

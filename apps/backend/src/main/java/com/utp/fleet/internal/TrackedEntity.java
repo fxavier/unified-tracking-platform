@@ -60,6 +60,10 @@ class TrackedEntity {
         status = Status.ARCHIVED;
     }
 
+    UUID getId() {
+        return id;
+    }
+
     Type getType() {
         return type;
     }

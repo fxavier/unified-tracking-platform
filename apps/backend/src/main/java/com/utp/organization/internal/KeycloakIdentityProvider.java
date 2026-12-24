@@ -32,6 +32,10 @@ class KeycloakIdentityProvider implements IdentityProvider {
     }
 
     private record User(UUID id, String email, String firstName, String lastName, List<String> requiredActions) {
+
+        Person toPerson() {
+            return new Person(id, email, firstName + " " + lastName);
+        }
     }
 
     private record Credential(String type) {
@@ -125,10 +129,16 @@ class KeycloakIdentityProvider implements IdentityProvider {
     }
 
     @Override
+    public List<Person> members(UUID organizationId) {
+        // ponytail: one page of 1000. Organizations have tens of members.
+        var members = admin().get().uri("/organizations/{id}/members?max=1000", organizationId).retrieve().body(User[].class);
+        return Arrays.stream(members).map(User::toPerson).toList();
+    }
+
+    @Override
     public Optional<Person> find(UUID userId) {
         try {
-            var user = admin().get().uri("/users/{id}", userId).retrieve().body(User.class);
-            return Optional.of(new Person(user.id(), user.email(), (user.firstName() + " " + user.lastName()).strip()));
+            return Optional.of(admin().get().uri("/users/{id}", userId).retrieve().body(User.class).toPerson());
         } catch (HttpClientErrorException.NotFound e) {
             return Optional.empty();
         }

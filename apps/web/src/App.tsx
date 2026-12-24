@@ -4,6 +4,7 @@ import { useAuth } from 'react-oidc-context'
 import { type Me, OrganizationContext, useApi } from './api'
 import { AuditPage } from './pages/AuditPage'
 import { FleetPage } from './pages/FleetPage'
+import { MembersPage } from './pages/MembersPage'
 import { OrganizationPage } from './pages/OrganizationPage'
 import { PlatformPage } from './pages/PlatformPage'
 import { TrackersPage } from './pages/TrackersPage'
@@ -14,6 +15,7 @@ type Entry = { path: string; label: string; permission: string; page: ReactNode 
 const pages: Entry[] = [
   { path: '#/fleet', label: 'Frota', permission: 'fleet:read', page: <FleetPage /> },
   { path: '#/trackers', label: 'Rastreadores', permission: 'fleet:read', page: <TrackersPage /> },
+  { path: '#/members', label: 'Membros', permission: 'members:manage', page: <MembersPage /> },
   { path: '#/organization', label: 'Organização', permission: 'organization:read', page: <OrganizationPage /> },
   { path: '#/audit', label: 'Auditoria', permission: 'audit:read', page: <AuditPage /> },
 ]

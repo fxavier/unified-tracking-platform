@@ -65,7 +65,8 @@ export function TrackersPage() {
         </Table>
         <ErrorMessage error={sources.error ?? change.error} />
       </Card>
-      {canManage && (
+      {/* Saving before the first list arrives would leave that older list on screen. */}
+      {canManage && sources.data && entities.data && (
         <div className="grid gap-4 md:grid-cols-2">
           <Card title="Registar rastreador">
             <form

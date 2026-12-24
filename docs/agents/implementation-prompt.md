@@ -56,7 +56,18 @@ Do this yourself, once, without subagents. Skip what is already done.
 5. In a pull request from `chore/agent-setup`: add `.claude/worktrees/` to `.gitignore`, add `done` to `docs/agents/triage-labels.md`, and include the user's edits to this file.
 6. Check whether GitHub can run CI, using that pull request. See "The CI gate".
 
-**Ticket 04** may already be in progress on the branch `release-1`, in the main checkout. Finish that work through a pull request; do not start it again.
+### Work that already exists
+
+An earlier session built the first tickets directly on the local branch `release-1`, one commit per ticket, without a pull request or an independent review. On 2026-12-24 that was 04 and 05, with 06 in progress. Look at the branch for the current state; do not build any of it again.
+
+1. If a ticket has uncommitted work, compare it with the criteria, finish it on `release-1` and commit it. Never discard it.
+2. Push `release-1` and open **one** catch-up pull request for everything on it. This is the only pull request that may contain several tickets.
+3. Review it like any other, one ticket at a time, including the access reviewer. `Status: done` in these tickets is a claim to check, not evidence.
+4. Merge it under the normal conditions, switch the main checkout to `main`, and continue with one worktree and one pull request per ticket.
+
+The `chore/agent-setup` changes can go into the same pull request.
+
+### Public repository
 
 The repository is public. Never commit secrets, customer names, real positions or plates, account numbers or alarm addresses, and remember that workflow logs are public too.
 
@@ -208,4 +219,4 @@ After each merge, send one line: ticket, pull request, tests added, what starts 
 
 1. Read the sources and every ticket.
 2. Reply with the state you found, the order you will follow and all your questions.
-3. Do Step 0, start ticket 04, and continue. Do not wait for an answer unless a question blocks one of them.
+3. Do Step 0, including the catch-up pull request, start the next ready ticket, and continue. Do not wait for an answer unless a question blocks one of them.

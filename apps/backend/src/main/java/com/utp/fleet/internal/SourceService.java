@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.utp.audit.Audit;
+import com.utp.fleet.EntityAccess;
 import com.utp.fleet.internal.AssignmentRepository.AssignmentView;
 import com.utp.fleet.internal.AssignmentRepository.SourceView;
 import com.utp.organization.CurrentMember;
@@ -24,12 +25,14 @@ class SourceService {
     private final TrackingSourceRepository sources;
     private final AssignmentRepository assignments;
     private final EntityService entities;
+    private final EntityAccess access;
     private final JdbcClient jdbc;
     private final Audit audit;
     private final Clock clock;
 
     SourceService(TrackingSourceRepository sources, AssignmentRepository assignments, EntityService entities,
-            JdbcClient jdbc, Audit audit, Clock clock) {
+            EntityAccess access, JdbcClient jdbc, Audit audit, Clock clock) {
+        this.access = access;
         this.sources = sources;
         this.assignments = assignments;
         this.entities = entities;
@@ -40,13 +43,17 @@ class SourceService {
 
     @Transactional(readOnly = true)
     public List<SourceView> all() {
-        return assignments.sources(clock.instant());
+        var visible = access.visible();
+        var canManage = CurrentMember.get().role().permissions().contains("fleet:manage");
+        return assignments.sources(clock.instant()).stream()
+                .filter(source -> source.entityId() == null ? canManage : visible.contains(source.entityId())).toList();
     }
 
     @Transactional(readOnly = true)
     public List<AssignmentView> assignments(UUID sourceId) {
         find(sourceId);
-        return assignments.ofSource(sourceId);
+        var visible = access.visible();
+        return assignments.ofSource(sourceId).stream().filter(assignment -> visible.contains(assignment.entityId())).toList();
     }
 
     public UUID register(String externalId, String model) {
@@ -87,7 +94,10 @@ class SourceService {
     }
 
     private TrackingSource find(UUID id) {
-        return sources.findById(id).orElseThrow(() -> new NotFoundException(id));
+        if (all().stream().noneMatch(source -> source.id().equals(id))) {
+            throw new NotFoundException(id);
+        }
+        return sources.findById(id).orElseThrow();
     }
 
     private void record(String action, UUID entityId) {

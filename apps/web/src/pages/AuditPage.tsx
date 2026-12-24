@@ -15,6 +15,10 @@ export const actions: Record<string, string> = {
   SOURCE_REVOKED: 'Rastreador revogado',
   SOURCE_ASSIGNED: 'Rastreador associado',
   SOURCE_UNASSIGNED: 'Rastreador desassociado',
+  MEMBER_ADDED: 'Membro adicionado',
+  MEMBER_CHANGED: 'Membro alterado',
+  MEMBER_REMOVED: 'Membro removido',
+  MEMBER_ACCESS_CHANGED: 'Acesso de um membro alterado',
   NOT_FOUND: 'Pedido de um registo inexistente',
 }
 

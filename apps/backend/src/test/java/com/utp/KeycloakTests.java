@@ -56,6 +56,7 @@ class KeycloakTests extends HttpTest {
             assertThat(person.email()).isEqualTo("ana@example.com");
             assertThat(person.name()).isEqualTo("Ana Macuácua");
         });
+        assertThat(keycloak.members(organization)).extracting(IdentityProvider.Person::id).containsExactly(ana);
         assertThat(keycloak.addToOrganization(organization, "ana@example.com", "Ana", "Macuácua")).isEqualTo(ana);
         assertThat(RestClient.create("http://localhost:" + MAIL.getMappedPort(8025)).get().uri("/api/v1/messages")
                 .retrieve().body(String.class)).contains("ana@example.com");

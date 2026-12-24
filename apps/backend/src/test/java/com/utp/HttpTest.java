@@ -13,6 +13,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 
 import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -76,6 +77,12 @@ abstract class HttpTest {
         }
 
         @Bean
+        @Primary
+        MovableClock movableClock() {
+            return new MovableClock();
+        }
+
+        @Bean
         JwtDecoder jwtDecoder(JsonMapper json) {
             return token -> {
                 var claims = json.readValue(Base64.getUrlDecoder().decode(token), new TypeReference<Map<String, Object>>() { });
@@ -90,6 +97,13 @@ abstract class HttpTest {
     FakeIdentityProvider identities;
     @Autowired
     JsonMapper json;
+    @Autowired
+    MovableClock clock;
+
+    @AfterEach
+    void returnToThePresent() {
+        clock.reset();
+    }
 
     record Session(UUID organizationId, UUID userId, String token) {
     }
@@ -111,6 +125,13 @@ abstract class HttpTest {
 
     RestTestClient.ResponseSpec asPlatformAdministrator(HttpMethod method, String path, Object body) {
         return send(method, path, body, headers -> headers.setBearerAuth(token(PLATFORM_ADMINISTRATOR, true, Set.of())));
+    }
+
+    Session member(Session admin, String role, boolean allEntities) {
+        var email = UUID.randomUUID() + "@example.com";
+        post(admin, "/members", Map.of("email", email, "firstName", "Test", "lastName", role, "role", role,
+                "allEntities", allEntities)).expectStatus().isCreated();
+        return signIn(email, admin.organizationId());
     }
 
     static final UUID PLATFORM_ADMINISTRATOR = UUID.randomUUID();

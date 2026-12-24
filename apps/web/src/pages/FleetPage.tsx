@@ -82,7 +82,8 @@ export function FleetPage() {
         </Table>
         <ErrorMessage error={entities.error ?? archive.error} />
       </Card>
-      {canManage && (
+      {/* Saving before the first list arrives would leave that older list on screen. */}
+      {canManage && entities.data && (
         <Card title={editing ? `Editar ${editing.name}` : 'Novo veículo ou ativo'}>
           <form
             key={editing?.id ?? 'new'}

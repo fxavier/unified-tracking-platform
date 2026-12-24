@@ -2,6 +2,7 @@ package com.utp;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -50,6 +51,12 @@ class FakeIdentityProvider implements IdentityProvider {
     @Override
     public synchronized void requireSecondFactor(UUID userId) {
         withSecondFactor.add(userId);
+    }
+
+    @Override
+    public synchronized List<Person> members(UUID organizationId) {
+        return people.values().stream()
+                .filter(person -> memberships.getOrDefault(person.id(), Set.of()).contains(organizationId)).toList();
     }
 
     @Override

@@ -35,6 +35,12 @@ class Member {
         this.allEntities = allEntities;
     }
 
+    void change(Role newRole, Boolean newAllEntities) {
+        role = newRole == null ? role : newRole;
+        // An administrator always sees everything.
+        allEntities = role == Role.ADMIN || (newAllEntities == null ? allEntities : newAllEntities);
+    }
+
     UUID getUserId() {
         return userId;
     }

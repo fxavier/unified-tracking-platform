@@ -5,10 +5,12 @@ import java.util.List;
 import java.util.UUID;
 
 import com.utp.audit.Audit;
+import com.utp.fleet.EntityAccess;
 import com.utp.organization.CurrentMember;
 import com.utp.organization.NotFoundException;
 import com.utp.organization.Tenant;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -19,10 +21,15 @@ class EntityService {
 
     private final TrackedEntityRepository entities;
     private final AssignmentRepository assignments;
+    private final EntityAccess access;
+    private final JdbcClient jdbc;
     private final Audit audit;
     private final Clock clock;
 
-    EntityService(TrackedEntityRepository entities, AssignmentRepository assignments, Audit audit, Clock clock) {
+    EntityService(TrackedEntityRepository entities, AssignmentRepository assignments, EntityAccess access,
+            JdbcClient jdbc, Audit audit, Clock clock) {
+        this.access = access;
+        this.jdbc = jdbc;
         this.entities = entities;
         this.assignments = assignments;
         this.audit = audit;
@@ -31,7 +38,8 @@ class EntityService {
 
     @Transactional(readOnly = true)
     public List<EntityView> all() {
-        return entities.findAllByOrderByName().stream().map(TrackedEntity::toView).toList();
+        var visible = access.visible();
+        return entities.findAllByOrderByName().stream().filter(entity -> visible.contains(entity.getId())).map(TrackedEntity::toView).toList();
     }
 
     @Transactional(readOnly = true)
@@ -42,6 +50,11 @@ class EntityService {
     public EntityView create(EntityDetails details) {
         var id = UUID.randomUUID();
         var entity = entities.saveAndFlush(new TrackedEntity(id, Tenant.id(), details, clock.instant()));
+        if (!CurrentMember.get().allEntities()) {
+            // Otherwise a limited member could not see what they just created.
+            jdbc.sql("INSERT INTO member_entity_access (organization_id, user_id, entity_id) VALUES (?, ?, ?)")
+                    .params(Tenant.id(), CurrentMember.get().userId(), id).update();
+        }
         record("ENTITY_CREATED", id);
         return entity.toView();
     }
@@ -66,6 +79,7 @@ class EntityService {
     }
 
     TrackedEntity find(UUID id) {
+        access.requireVisible(id);
         return entities.findById(id).orElseThrow(() -> new NotFoundException(id));
     }
 
