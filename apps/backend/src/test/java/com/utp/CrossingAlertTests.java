@@ -1,6 +1,7 @@
 package com.utp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.DayOfWeek;
 import java.time.Duration;
@@ -12,8 +13,12 @@ import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.utp.geofencing.CrossingRecorded;
+import com.utp.organization.Tenant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
@@ -88,6 +93,35 @@ class CrossingAlertTests extends HttpTest {
         clock.advance(Duration.ofMinutes(2));
         runJob("EventRetries.retry");
         assertThat(alerts(admin)).hasSize(1);
+    }
+
+    /** The open transaction stands for someone deleting the geofence while its alert is being raised. */
+    @Test
+    void aGeofenceCanBeDeletedWhileItsAlertIsBeingRaised(@Autowired JdbcClient jdbc, @Autowired TransactionTemplate transactions)
+            throws Exception {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        watched(admin, truck, false, true, null);
+        owner.sql("REVOKE INSERT ON alert FROM utp_app").update();
+        try {
+            goOutAndBack(truck, clock.instant().minusSeconds(3600));
+        } finally {
+            owner.sql("GRANT INSERT ON alert TO utp_app").update();
+        }
+        clock.advance(Duration.ofMinutes(2));
+        var geofence = UUID.fromString(read(get(admin, "/geofences"), "$[0].id"));
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var retrying = Tenant.callAs(admin.organizationId(), () -> transactions.execute(status -> {
+                jdbc.sql("SELECT id FROM geofence WHERE id = ? FOR UPDATE").param(geofence).query(UUID.class).single();
+                var retry = thread.submit(() -> runJob("EventRetries.retry"));
+                // Longer than PostgreSQL waits before it looks for a deadlock, so that it is this side that would find one.
+                assertThatThrownBy(() -> retry.get(2, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                jdbc.sql("DELETE FROM geofence WHERE id = ?").param(geofence).update();
+                return retry;
+            }));
+            retrying.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(alerts(admin)).isEmpty();
     }
 
     @Test

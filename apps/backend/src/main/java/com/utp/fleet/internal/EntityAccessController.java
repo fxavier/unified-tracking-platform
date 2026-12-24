@@ -9,6 +9,7 @@ import com.utp.audit.Audit;
 import com.utp.fleet.EntityAccess;
 import com.utp.organization.CurrentMember;
 import com.utp.organization.NotFoundException;
+import com.utp.organization.Organizations;
 import com.utp.organization.Tenant;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -33,9 +34,11 @@ class EntityAccessController {
 
     private final JdbcClient jdbc;
     private final EntityAccess access;
+    private final Organizations organizations;
     private final Audit audit;
 
-    EntityAccessController(JdbcClient jdbc, EntityAccess access, Audit audit) {
+    EntityAccessController(JdbcClient jdbc, EntityAccess access, Organizations organizations, Audit audit) {
+        this.organizations = organizations;
         this.jdbc = jdbc;
         this.access = access;
         this.audit = audit;
@@ -45,6 +48,7 @@ class EntityAccessController {
     @PreAuthorize("hasAuthority('members:manage')")
     @Transactional(readOnly = true)
     public List<Access> get(@PathVariable UUID userId) {
+        requireMember(userId);
         return jdbc.sql("SELECT entity_id, expires_at FROM member_entity_access WHERE user_id = ?")
                 .param(userId).query(Access.class).list();
     }
@@ -54,9 +58,7 @@ class EntityAccessController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     public void replace(@PathVariable UUID userId, @RequestBody List<@Valid Access> entities) {
-        if (jdbc.sql("SELECT 1 FROM member WHERE user_id = ?").param(userId).query(Integer.class).optional().isEmpty()) {
-            throw new NotFoundException(userId);
-        }
+        requireMember(userId);
         jdbc.sql("DELETE FROM member_entity_access WHERE user_id = ?").param(userId).update();
         for (var entity : entities) {
             access.requireVisible(entity.entityId());
@@ -66,5 +68,11 @@ class EntityAccessController {
                     .update();
         }
         audit.record(Tenant.id(), CurrentMember.get().userId(), "MEMBER_ACCESS_CHANGED");
+    }
+
+    private void requireMember(UUID userId) {
+        if (!organizations.isMember(userId)) {
+            throw new NotFoundException(userId);
+        }
     }
 }

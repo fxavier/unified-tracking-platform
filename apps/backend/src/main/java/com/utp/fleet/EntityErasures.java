@@ -65,7 +65,19 @@ public class EntityErasures {
                         && !stored.from().isBefore(period.from()) && !stored.to().isAfter(period.to())))
                 .toList()
                 .forEach(stored -> periods.add(new Erasure.SourcePeriod(stored.sourceId(), externalId(stored.sourceId()), stored.from(), stored.to())));
-        return periods;
+        // What a revoked tracker sent from then on may be another organization's, even when a clock that runs ahead
+        // had already stored something of the entity's there.
+        return periods.stream()
+                .map(period -> new Erasure.SourcePeriod(period.sourceId(), period.externalId(), period.from(), untilRevoked(period)))
+                .filter(period -> period.from().isBefore(period.to()))
+                .distinct()
+                .toList();
+    }
+
+    private Instant untilRevoked(Erasure.SourcePeriod period) {
+        // least() ignores the null of a tracker that is still in use.
+        return jdbc.sql("SELECT least(revoked_at, ?) FROM tracking_source WHERE id = ?")
+                .params(Timestamp.from(period.to()), period.sourceId()).query(Timestamp.class).single().toInstant();
     }
 
     private String externalId(UUID sourceId) {

@@ -57,6 +57,9 @@ services:
       UTP_SMTP_PASSWORD: ${UTP_SMTP_PASSWORD:?UTP_SMTP_PASSWORD is missing}
       UTP_SMTP_TLS: ${UTP_SMTP_TLS:-true}
       UTP_MAIL_FROM: ${UTP_MAIL_FROM:?UTP_MAIL_FROM is missing}
+      UTP_TRIPS_SPEED_KMH: ${UTP_TRIPS_SPEED_KMH:-5}
+      UTP_TRIPS_START: ${UTP_TRIPS_START:-2m}
+      UTP_TRIPS_STOP: ${UTP_TRIPS_STOP:-5m}
     volumes: [*database-ca]
     depends_on:
       keycloak: { condition: service_healthy }

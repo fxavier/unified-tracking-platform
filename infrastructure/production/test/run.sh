@@ -114,6 +114,23 @@ for attempt in $(seq 30); do
 done
 [ "$row" = "$sent|-25.9000|36|t" ] || { echo "FAILED: UTP has '$row', sent $sent"; exit 1; }
 
+step "a position that UTP already has is recognized when it is read again from Traccar"
+reconcile_after() { # what to delete first
+    database -d utp -c "$1"
+    compose restart backend > /dev/null 2>&1
+    for _ in $(seq 60); do
+        [ "$(database -d utp -c "SELECT count(*) FROM reconciliation")" = 1 ] && break; sleep 2
+    done
+}
+utp_has() { database -d utp -c "SELECT (SELECT count(*) FROM reconciliation), (SELECT count(*) FROM position), (SELECT count(*) FROM position_quarantine)"; }
+reconcile_after "DELETE FROM reconciliation"
+# Nothing in quarantine: it was recognized, not merely refused.
+[ "$(utp_has)" = "1|1|0" ] || { echo "FAILED: not recognized, or never reconciled: $(utp_has)"; exit 1; }
+
+step "a position that UTP lost is recovered from Traccar"
+reconcile_after "DELETE FROM latest_position; DELETE FROM position; DELETE FROM reconciliation"
+[ "$(utp_has)" = "1|1|0" ] || { echo "FAILED: not recovered: $(utp_has)"; exit 1; }
+
 step "Traccar keeps its data in the external database, for 14 days, and no coordinates are logged"
 [ "$(database -d traccar -c "SELECT count(*) FROM tc_positions")" -ge 1 ]
 compose exec -T traccar grep -q "database.historyDays'>14<" /opt/traccar/conf/traccar.xml

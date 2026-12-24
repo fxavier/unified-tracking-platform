@@ -76,9 +76,9 @@ management:
 utp:
   # When a trip starts and ends (FR-007).
   trips:
-    speed-kmh: 5
-    start: 2m
-    stop: 5m
+    speed-kmh: ${UTP_TRIPS_SPEED_KMH:5}
+    start: ${UTP_TRIPS_START:2m}
+    stop: ${UTP_TRIPS_STOP:5m}
   # Where people open the web app. Links in emails start with it.
   public-url: ${UTP_PUBLIC_URL:http://localhost:8080/}
   mail-from: ${UTP_MAIL_FROM:utp@utp.local}

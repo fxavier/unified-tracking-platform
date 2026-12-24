@@ -82,7 +82,7 @@ class AlertEmails {
         boolean failed = false;
         for (var member : organizations.alertEmailRecipients()) {
             try {
-                if (access.visibleTo(member.userId(), member.allEntities()).contains(alert.entityId())) {
+                if (sees(member, alert)) {
                     send(alert, member.userId());
                 }
             } catch (RuntimeException e) {
@@ -106,9 +106,20 @@ class AlertEmails {
                     .params(Tenant.id(), alert.id(), userId, Timestamp.from(clock.instant())).update() == 1;
             if (first) {
                 // A failure undoes the row above, so the member is tried again.
-                identities.find(userId).ifPresent(person -> mail.send(message(alert, person.email())));
+                var person = identities.find(userId);
+                // Asked again, because the emails before this one may have taken long.
+                if (organizations.suspensions().active()) {
+                    throw new IllegalStateException("Suspended meanwhile");
+                }
+                if (organizations.alertEmailRecipients().stream().anyMatch(member -> member.userId().equals(userId) && sees(member, alert))) {
+                    person.ifPresent(found -> mail.send(message(alert, found.email())));
+                }
             }
         });
+    }
+
+    private boolean sees(Organizations.Recipient member, Due alert) {
+        return access.visibleTo(member.userId(), member.allEntities()).contains(alert.entityId());
     }
 
     private SimpleMailMessage message(Due alert, String address) {

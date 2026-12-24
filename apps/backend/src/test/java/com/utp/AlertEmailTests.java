@@ -66,6 +66,37 @@ class AlertEmailTests extends HttpTest {
     }
 
     @Test
+    void whoLosesAccessWhileOthersAreBeingToldIsNotTold() {
+        var admin = newOrganization();
+        send(admin, HttpMethod.PUT, "/my-settings", Map.of("alertEmails", false)).expectStatus().isNoContent();
+        var truck = trackedVehicle(admin);
+        var managers = List.of(member(admin, "MANAGER", true), member(admin, "MANAGER", true));
+        lowBattery(truck);
+        mailbox.afterNext(first -> managers.stream().filter(manager -> !address(manager).equals(first)).forEach(other ->
+                patch(admin, "/members/" + other.userId(), Map.of("role", "VIEWER")).expectStatus().isNoContent()));
+        sendEmails();
+        assertThat(managers).extracting(manager -> inbox(manager).size()).containsExactlyInAnyOrder(1, 0);
+    }
+
+    @Test
+    void aSuspensionStopsTheEmailsThatWereAboutToBeSent() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var manager = member(admin, "MANAGER", true);
+        var suspension = "/platform/organizations/" + admin.organizationId() + "/suspension";
+        lowBattery(truck);
+        mailbox.afterNext(first -> asPlatformAdministrator(HttpMethod.POST, suspension, null).expectStatus().isNoContent());
+        sendEmails();
+        assertThat(List.of(admin, manager)).extracting(member -> inbox(member).size()).containsExactlyInAnyOrder(1, 0);
+
+        // As for any alert from before a suspension that ends within a day.
+        asPlatformAdministrator(HttpMethod.DELETE, suspension, null).expectStatus().isNoContent();
+        clock.advance(Duration.ofMinutes(6));
+        sendEmails();
+        assertThat(List.of(admin, manager)).extracting(member -> inbox(member).size()).containsExactly(1, 1);
+    }
+
+    @Test
     void saysWhatHappenedWhereAndWhenWithoutCoordinates() {
         var admin = newOrganization();
         patch(admin, "/organization", Map.of("timeZone", "Asia/Tokyo")).expectStatus().isOk();

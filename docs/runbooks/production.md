@@ -25,7 +25,9 @@ these two as well.
 
 ## New version
 
-`deploy.sh /etc/utp/production.env <commit>`, where the commit is one on `main` whose CI run is green. The script stops
+First replace `infrastructure/` on the machine with the one of the same commit, also when going back: a version may need
+settings that another does not have. Then `deploy.sh /etc/utp/production.env <commit>`, where the commit is one on `main`
+whose CI run is green. The script stops
 before changing anything when a setting or an image is missing, and ends by checking what is reachable from outside.
 People see an error for less than a minute. Trackers' positions are kept by Traccar and recovered afterwards.
 
@@ -47,6 +49,17 @@ They answer only on the machine itself. Open a tunnel and then the address in yo
 | Traccar | `ssh -L 8092:127.0.0.1:8092 <machine>` | <http://localhost:8092/> |
 
 Never open these ports in the firewall.
+
+## Renewing the tracker certificate
+
+It lasts two years. **Trackers that check it stop reporting when it expires**, so set a reminder a month before. The script
+prints the date.
+
+1. Bring `authority.key` and `authority.pem` back to `/etc/utp/tls` for a moment. With another authority, every tracker would
+   need the new one.
+2. Run `tracker-certificate.sh /etc/utp/tls trackers.example.com`, then `chown 99 /etc/utp/tls/tracker.pem`.
+3. `docker compose -p utp-production restart tracker-tls`, because the proxy reads the file only when it starts.
+4. Move `authority.key` away again.
 
 ## Changing a secret
 

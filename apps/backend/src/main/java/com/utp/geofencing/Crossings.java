@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
@@ -44,6 +45,17 @@ public class Crossings {
                         row.getObject("entity_id", UUID.class), row.getBoolean("entered"),
                         row.getTimestamp("occurred_at").toInstant(), row.getBoolean("alert_wanted"), activeHours(row)))
                 .optional();
+    }
+
+    /**
+     * Keeps the geofence from being deleted until the caller's transaction ends. Whoever stores a reference to it takes
+     * this first: deleting locks the geofence and then what refers to it, so the other order could deadlock.
+     *
+     * @return false when it has been deleted
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean holdGeofence(UUID geofenceId) {
+        return jdbc.sql("SELECT id FROM geofence WHERE id = ? FOR KEY SHARE").param(geofenceId).query(UUID.class).optional().isPresent();
     }
 
     @Transactional(readOnly = true)

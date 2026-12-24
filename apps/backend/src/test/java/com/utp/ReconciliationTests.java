@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpMethod;
 
 class ReconciliationTests extends HttpTest {
 
@@ -47,6 +48,28 @@ class ReconciliationTests extends HttpTest {
         reconcile();
         reconcile();
         assertThat(recordedTimes(admin, truck)).containsExactly(now.minusSeconds(50), now.minusSeconds(40));
+    }
+
+    @Test
+    void readingAPositionAgainDoesNotMakeATrackerLookAlive() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        reconcile();
+        report(truck, now.minusSeconds(50), -25.90, 32.6);
+        report(truck.imei(), now.minusSeconds(40), 0, 0, Map.of("valid", false)).expectStatus().isNoContent();
+        TRACCAR.received(truck.imei(), now.minusSeconds(50), Instant.now(), -25.90, 32.6);
+        var reportedAt = lastReportedAt(admin);
+        assertThat(reportedAt).isNotNull();
+
+        clock.advance(Duration.ofMinutes(30));
+        reconcile();
+        // Nor does one that is in quarantine already.
+        report(truck.imei(), now.minusSeconds(40), 0, 0, Map.of("valid", false)).expectStatus().isNoContent();
+        assertThat(lastReportedAt(admin)).isEqualTo(reportedAt);
+
+        TRACCAR.received(truck.imei(), now.minusSeconds(30), Instant.now(), -25.91, 32.6);
+        reconcile();
+        assertThat(lastReportedAt(admin)).isNotEqualTo(reportedAt);
     }
 
     @Test
@@ -147,6 +170,23 @@ class ReconciliationTests extends HttpTest {
     }
 
     @Test
+    void whatATrackerRecordsWhileNobodyHasItReachesNoNewOwner() {
+        var previous = newOrganization();
+        var truck = trackedVehicle(previous);
+        post(previous, "/sources/" + truck.sourceId() + "/revoke", null).expectStatus().isNoContent();
+        clock.advance(Duration.ofHours(1));
+
+        var next = newOrganization();
+        var other = vehicle(next, "AAA-1");
+        String tracker = read(post(next, "/sources", Map.of("externalId", truck.imei())).expectStatus().isCreated(), "$.id");
+        assign(next, tracker, other, now.minus(Duration.ofDays(1)).toString()).expectStatus().isCreated();
+        var theirs = new Tracked(other, tracker, truck.imei());
+        report(theirs, now.plus(Duration.ofMinutes(30)), -25.91, 32.6);
+
+        assertThat(recordedTimes(next, theirs)).isEmpty();
+    }
+
+    @Test
     void revokingATrackerDoesNotLoseWhatItSentBefore() {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);
@@ -167,6 +207,11 @@ class ReconciliationTests extends HttpTest {
         clock.advance(Duration.ofHours(3));
         reconcile();
         assertThat(recordedTimes(admin, truck)).isEmpty();
+    }
+
+    private String lastReportedAt(Session session) {
+        return read(asPlatformAdministrator(HttpMethod.GET, "/platform/organizations/" + session.organizationId() + "/trackers", null),
+                "$[0].lastReportedAt");
     }
 
     private double recovered() {

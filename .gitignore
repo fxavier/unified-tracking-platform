@@ -12,3 +12,4 @@ dist/
 *.tfvars
 *.tfplan
 /infrastructure/terraform/utp/.terraform.lock.hcl
+.claude/worktrees/

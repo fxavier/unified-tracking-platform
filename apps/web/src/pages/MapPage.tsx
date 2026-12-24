@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { LngLatBounds, type Map as MapLibre, Marker } from 'maplibre-gl'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { formatTime, useApi, useOrganization } from '../api'
 import { MapView } from '../Map'
 import { Button, Card, ErrorMessage, Table } from '../ui'
@@ -30,10 +30,38 @@ function useLocated() {
     queryFn: () => api<{ now: string; positions: LatestPosition[] }>('/tracking/latest'),
     refetchInterval: 5000,
   })
+  // Ages keep growing while nothing arrives: a paused or failing query renders nothing by itself.
+  const [clock, setClock] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now()), 5000)
+    return () => clearInterval(timer)
+  }, [])
+  // The server's time plus what has passed here since its answer, so that a wrong local clock does not matter.
+  const sinceAnswer = Math.max(0, clock - latest.dataUpdatedAt)
+
+  // A vehicle added while the map is open: asks for the list again, once for each id that is not in it.
+  const sought = useRef(new Set<string>())
+  // A new request would cancel the one under way, and positions arrive faster than a slow answer.
+  const asking = useRef(false)
+  const { data: known, refetch } = entities
+  useEffect(() => {
+    if (!known) return
+    const unknown = (latest.data?.positions ?? []).filter(
+      ({ entityId }) => !sought.current.has(entityId) && !known.some(({ id }) => id === entityId),
+    )
+    if (unknown.length === 0 || asking.current) return
+    asking.current = true
+    // Only a successful answer counts: after a failed one, the next positions ask again.
+    void refetch().then(({ isSuccess }) => {
+      asking.current = false
+      if (isSuccess) unknown.forEach(({ entityId }) => sought.current.add(entityId))
+    })
+  }, [latest.data, known, refetch])
+
   const located: Located[] = (latest.data?.positions ?? []).flatMap((position) => {
     const entity = entities.data?.find(({ id }) => id === position.entityId)
-    const ageSeconds = Math.max(0, (Date.parse(latest.data!.now) - Date.parse(position.recordedAt)) / 1000)
-    return entity ? [{ ...position, entity, ageSeconds, stale: ageSeconds > STALE_AFTER_SECONDS }] : []
+    const ageSeconds = Math.max(0, (Date.parse(latest.data!.now) + sinceAnswer - Date.parse(position.recordedAt)) / 1000)
+    return entity && entity.status !== 'ARCHIVED' ? [{ ...position, entity, ageSeconds, stale: ageSeconds > STALE_AFTER_SECONDS }] : []
   })
   return { located, loaded: latest.isSuccess && entities.isSuccess, error: latest.error ?? entities.error }
 }

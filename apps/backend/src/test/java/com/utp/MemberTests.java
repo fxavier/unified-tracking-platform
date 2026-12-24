@@ -1,16 +1,32 @@
 package com.utp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
+import com.utp.organization.Role;
+import com.utp.organization.Tenant;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class MemberTests extends HttpTest {
+
+    @Autowired
+    JdbcClient jdbc;
+    @Autowired
+    TransactionTemplate transactions;
 
     @Test
     void eachRoleCanDoOnlyWhatItAllows() {
@@ -31,6 +47,137 @@ class MemberTests extends HttpTest {
         post(manager, "/entities", truck).expectStatus().isCreated();
         get(manager, "/organization").expectStatus().isOk();
         get(viewer, "/organization").expectStatus().isForbidden();
+    }
+
+    @Test
+    void onlyAdministratorsManageMembers() {
+        var admin = newOrganization();
+        var someone = member(admin, "VIEWER", false);
+        var path = "/members/" + someone.userId();
+
+        for (var role : List.of("MANAGER", "OPERATOR", "VIEWER")) {
+            var member = member(admin, role, true);
+            post(member, "/members", Map.of("email", "x@example.com", "firstName", "X", "lastName", "Y", "role", "ADMIN",
+                    "allEntities", false))
+                    .expectStatus().isForbidden();
+            patch(member, "/members/" + member.userId(), Map.of("role", "ADMIN")).expectStatus().isForbidden();
+            send(member, HttpMethod.DELETE, path, null).expectStatus().isForbidden();
+            get(member, path + "/entity-access").expectStatus().isForbidden();
+            send(member, HttpMethod.PUT, path + "/entity-access", List.of()).expectStatus().isForbidden();
+        }
+        assertThat(HttpTest.<List<String>>read(get(admin, "/members"), "$[?(@.role == 'ADMIN')].userId"))
+                .containsExactly(admin.userId().toString());
+        get(someone, "/entities").expectStatus().isOk();
+    }
+
+    // A quarantined position may belong to an entity they cannot see.
+    @Test
+    void aLimitedManagerSeesNoQuarantineCounts() {
+        var admin = newOrganization();
+        report(trackedVehicle(admin).imei(), clock.instant(), 0, 0, Map.of("valid", false)).expectStatus().isNoContent();
+
+        assertThat(HttpTest.<List<?>>read(get(member(admin, "MANAGER", true), "/tracking/quarantine"), "$")).hasSize(1);
+        assertThat(HttpTest.<List<?>>read(get(member(admin, "MANAGER", false), "/tracking/quarantine"), "$")).isEmpty();
+    }
+
+    @Test
+    void someoneWhoIsNoLongerAdministratorSeesOnlyWhatTheyAreGiven() {
+        var admin = newOrganization();
+        vehicle(admin, "AAA-1");
+        var second = member(admin, "ADMIN", false);
+        var third = member(admin, "ADMIN", false);
+        assertThat(HttpTest.<List<?>>read(get(second, "/entities"), "$")).hasSize(1);
+
+        patch(admin, "/members/" + second.userId(), Map.of("role", "MANAGER")).expectStatus().isNoContent();
+        patch(admin, "/members/" + third.userId(), Map.of("role", "MANAGER", "allEntities", true)).expectStatus().isNoContent();
+        assertThat(HttpTest.<List<?>>read(get(second, "/entities"), "$")).isEmpty();
+        assertThat(HttpTest.<List<?>>read(get(third, "/entities"), "$")).hasSize(1);
+
+        // Any other change of role leaves it as it was.
+        patch(admin, "/members/" + third.userId(), Map.of("role", "VIEWER")).expectStatus().isNoContent();
+        assertThat(HttpTest.<List<?>>read(get(third, "/entities"), "$")).hasSize(1);
+    }
+
+    /** The open transaction stands for another administrator's request that has not committed yet. */
+    @Test
+    void savingOtherSettingsDoesNotUndoADemotion() throws Exception {
+        var admin = newOrganization();
+        var manager = member(admin, "MANAGER", true);
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var saving = Tenant.callAs(admin.organizationId(), () -> transactions.execute(status -> {
+                jdbc.sql("UPDATE member SET role = 'OPERATOR' WHERE user_id = ?").param(manager.userId()).update();
+                var request = thread.submit(() -> send(manager, HttpMethod.PUT, "/my-settings", Map.of("alertEmails", false))
+                        .expectStatus().isNoContent());
+                assertThatThrownBy(() -> request.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return request;
+            }));
+            saving.get(10, TimeUnit.SECONDS);
+        }
+        post(manager, "/entities", Map.of("name", "x")).expectStatus().isForbidden();
+        assertThat(HttpTest.<Boolean>read(get(manager, "/my-settings"), "$.alertEmails")).isFalse();
+    }
+
+    /** The open transaction stands for another administrator's promotion that has not committed yet. */
+    @Test
+    void twoChangesAtOnceRunOneAfterTheOther() throws Exception {
+        var admin = newOrganization();
+        var manager = member(admin, "MANAGER", true);
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var changing = Tenant.callAs(admin.organizationId(), () -> transactions.execute(status -> {
+                lockOrganization(admin);
+                jdbc.sql("UPDATE member SET role = 'ADMIN' WHERE user_id = ?").param(manager.userId()).update();
+                var request = thread.submit(() -> patch(admin, "/members/" + manager.userId(), Map.of("allEntities", false))
+                        .expectStatus().isNoContent());
+                assertThatThrownBy(() -> request.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return request;
+            }));
+            changing.get(10, TimeUnit.SECONDS);
+        }
+        // An administrator sees everything, whatever was asked while they became one.
+        assertThat(HttpTest.<List<Boolean>>read(get(admin, "/members"), "$[?(@.userId == '" + manager.userId() + "')].allEntities"))
+                .containsExactly(true);
+    }
+
+    @Test
+    void aRemovalThatWaitsWhileTheMemberBecomesTheOnlyAdministratorIsRefused() throws Exception {
+        var admin = newOrganization();
+        var manager = member(admin, "MANAGER", true);
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var removing = Tenant.callAs(admin.organizationId(), () -> transactions.execute(status -> {
+                lockOrganization(admin);
+                jdbc.sql("UPDATE member SET role = 'ADMIN', all_entities = true WHERE user_id = ?").param(manager.userId()).update();
+                jdbc.sql("UPDATE member SET role = 'MANAGER' WHERE user_id = ?").param(admin.userId()).update();
+                var request = thread.submit(() -> send(admin, HttpMethod.DELETE, "/members/" + manager.userId(), null)
+                        .expectStatus().isEqualTo(409));
+                assertThatThrownBy(() -> request.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return request;
+            }));
+            removing.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(HttpTest.<List<String>>read(get(manager, "/members"), "$[?(@.role == 'ADMIN')].userId"))
+                .containsExactly(manager.userId().toString());
+    }
+
+    /** What every change of who is an administrator takes first. */
+    private void lockOrganization(Session admin) {
+        jdbc.sql("SELECT id FROM organization WHERE id = ? FOR NO KEY UPDATE").param(admin.organizationId()).query(UUID.class).single();
+    }
+
+    // The table of specification §7.
+    @Test
+    void theRolesHaveThePermissionsOfTheSpecification() {
+        var all = Set.of("organization:read", "organization:update", "members:manage", "fleet:read", "fleet:manage",
+                "tracking:read", "tracking:read_history", "geofence:read", "geofence:manage", "alerts:read",
+                "alerts:manage", "reports:read", "reports:export", "audit:read", "privacy:manage");
+        var manager = new HashSet<>(all);
+        manager.removeAll(Set.of("members:manage", "organization:update", "privacy:manage", "audit:read"));
+
+        assertThat(Role.values()).containsExactly(Role.ADMIN, Role.MANAGER, Role.OPERATOR, Role.VIEWER);
+        assertThat(Role.ADMIN.permissions()).isEqualTo(all);
+        assertThat(Role.MANAGER.permissions()).isEqualTo(manager);
+        assertThat(Role.OPERATOR.permissions()).containsExactlyInAnyOrder("fleet:read", "tracking:read", "geofence:read",
+                "alerts:read", "alerts:manage");
+        assertThat(Role.VIEWER.permissions()).containsExactlyInAnyOrder("fleet:read", "tracking:read");
     }
 
     @Test
@@ -116,6 +263,8 @@ class MemberTests extends HttpTest {
         patch(admin, "/members/" + other.userId(), Map.of("role", "VIEWER")).expectStatus().isNotFound();
         send(admin, HttpMethod.DELETE, "/members/" + other.userId(), null).expectStatus().isNotFound();
         send(admin, HttpMethod.PUT, "/members/" + other.userId() + "/entity-access", List.of()).expectStatus().isNotFound();
+        get(admin, "/members/" + other.userId() + "/entity-access").expectStatus().isNotFound();
+        get(admin, "/members/" + admin.userId() + "/entity-access").expectStatus().isOk();
         assertThat(HttpTest.<List<String>>read(get(admin, "/members"), "$[*].userId")).containsExactly(admin.userId().toString());
         get(admin, "/entities/" + UUID.randomUUID()).expectStatus().isNotFound();
     }

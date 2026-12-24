@@ -187,8 +187,13 @@ class GeofenceService {
         return new Shape(null, null, area);
     }
 
+    /** Rounded to what {@link #all} returns, so that a shape saved as it was shown is the same shape. */
     private static List<Double> coordinates(GeofenceDetails.Point point) {
-        return List.of(point.longitude(), point.latitude());
+        return List.of(rounded(point.longitude()), rounded(point.latitude()));
+    }
+
+    private static double rounded(double degrees) {
+        return Math.round(degrees * 1e9) / 1e9;
     }
 
     private List<GeofenceDetails.Point> points(String area) {

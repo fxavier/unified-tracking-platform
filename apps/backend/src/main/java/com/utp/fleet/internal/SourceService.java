@@ -3,6 +3,7 @@ package com.utp.fleet.internal;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -65,10 +66,10 @@ class SourceService {
                         INSERT INTO source_directory AS d (provider, external_id, organization_id, source_id) VALUES ('traccar', ?, ?, ?)
                         ON CONFLICT (provider, external_id) DO UPDATE SET organization_id = EXCLUDED.organization_id,
                             source_id = EXCLUDED.source_id, revoked_at = NULL,
-                            available_from = CASE WHEN d.organization_id = EXCLUDED.organization_id THEN d.available_from ELSE d.revoked_at END
+                            available_from = CASE WHEN d.organization_id = EXCLUDED.organization_id THEN d.available_from ELSE CAST(? AS timestamptz) END
                         WHERE d.revoked_at IS NOT NULL
                         """)
-                .params(externalId, Tenant.id(), id).update() == 1;
+                .params(externalId, Tenant.id(), id, Timestamp.from(clock.instant())).update() == 1;
         if (!free) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Conflicts with existing data");
         }
@@ -77,20 +78,29 @@ class SourceService {
     }
 
     public void revoke(UUID id) {
-        find(id).revoke();
-        assignments.endCurrentOfSource(id, clock.instant());
+        var source = lock(id);
+        requireNoneHidden(id);
+        // As precise as the database, so that both tables get exactly the same moment.
+        var now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        source.revoke(now);
+        assignments.endCurrentOfSource(id, now);
         // What it records from now on is unknown to UTP, and the tracker can be registered again.
         jdbc.sql("UPDATE source_directory SET revoked_at = ? WHERE source_id = ? AND revoked_at IS NULL")
-                .params(Timestamp.from(clock.instant()), id).update();
+                .params(Timestamp.from(now), id).update();
         record("SOURCE_REVOKED", null);
     }
 
     public UUID assign(UUID sourceId, UUID entityId, Instant from) {
-        if (!find(sourceId).isActive() || !entities.find(entityId).isActive()) {
+        if (!lock(sourceId).isActive() || !entities.find(entityId).isActive()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The tracker is revoked or the entity is archived");
         }
         var id = UUID.randomUUID();
-        assignments.add(id, sourceId, entityId, from == null ? clock.instant() : from);
+        var start = from == null ? clock.instant() : from;
+        // Never before this organization had the tracker: an erasure deletes from Traccar for the whole assignment,
+        // which would reach what another organization recorded.
+        var availableFrom = jdbc.sql("SELECT available_from FROM source_directory WHERE source_id = ? AND available_from IS NOT NULL")
+                .param(sourceId).query(Timestamp.class).optional().map(Timestamp::toInstant);
+        assignments.add(id, sourceId, entityId, availableFrom.filter(start::isBefore).orElse(start));
         record("SOURCE_ASSIGNED", entityId);
         return id;
     }
@@ -104,11 +114,31 @@ class SourceService {
         record("SOURCE_UNASSIGNED", assignment.entityId());
     }
 
+    /** The tracker may be free now but planned for an entity that the member cannot see. */
+    private void requireNoneHidden(UUID id) {
+        var visible = access.visible();
+        var now = clock.instant();
+        if (assignments.ofSource(id).stream().anyMatch(assignment -> !visible.contains(assignment.entityId())
+                && (assignment.to() == null || assignment.to().isAfter(now)))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This tracker also concerns entities you cannot see");
+        }
+    }
+
     private TrackingSource find(UUID id) {
+        requireVisible(id);
+        return sources.findById(id).orElseThrow();
+    }
+
+    /** Must be the first to load the tracker in the transaction, so that it is read as it is after the wait. */
+    private TrackingSource lock(UUID id) {
+        requireVisible(id);
+        return sources.findWithLockById(id).orElseThrow();
+    }
+
+    private void requireVisible(UUID id) {
         if (all().stream().noneMatch(source -> source.id().equals(id))) {
             throw new NotFoundException(id);
         }
-        return sources.findById(id).orElseThrow();
     }
 
     private void record(String action, UUID entityId) {

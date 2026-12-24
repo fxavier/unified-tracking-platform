@@ -128,6 +128,20 @@ class ConditionAlertTests extends HttpTest {
     }
 
     @Test
+    void whatWasSeenBeforeALimitWasRemovedDoesNotCountTowardsTheNext() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        details(admin, truck, Map.of("speedLimitKmh", 100)).expectStatus().isOk();
+        speeds(admin, truck, 0, 130);
+        details(admin, truck, Map.of()).expectStatus().isOk();
+        speeds(admin, truck, 1, 130);
+        details(admin, truck, Map.of("speedLimitKmh", 100)).expectStatus().isOk();
+
+        assertThat(speeds(admin, truck, 2, 130)).isEmpty();
+        assertThat(speeds(admin, truck, 3, 130)).containsExactly("OVERSPEED " + minute(2) + " null");
+    }
+
+    @Test
     void lowBatteryStartsAt20PercentAndEndsAt30() {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);

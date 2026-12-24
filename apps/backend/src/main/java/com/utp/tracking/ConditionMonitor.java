@@ -168,12 +168,13 @@ class ConditionMonitor implements PositionBatchProcessor {
         }
     }
 
+    /** Also forgets a start that was waiting for one more position. */
     private void end(UUID entityId, Type type, Instant at) {
         jdbc.sql("""
                         UPDATE entity_condition SET id = NULL, started_at = NULL, pending_since = NULL
-                        WHERE entity_id = ? AND type = ? AND id IS NOT NULL RETURNING old.id, old.started_at
+                        WHERE entity_id = ? AND type = ? AND (id IS NOT NULL OR pending_since IS NOT NULL) RETURNING old.id, old.started_at
                         """)
-                .params(entityId, type.name()).query(Started.class).optional()
+                .params(entityId, type.name()).query(Started.class).optional().filter(started -> started.id() != null)
                 .ifPresent(started -> events.publishEvent(new ConditionChanged(Tenant.id(), started.id(), entityId, type,
                         started.startedAt(), at.isBefore(started.startedAt()) ? started.startedAt() : at)));
     }

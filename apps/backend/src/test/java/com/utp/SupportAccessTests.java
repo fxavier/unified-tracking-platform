@@ -67,7 +67,7 @@ class SupportAccessTests extends HttpTest {
         post(staff, "/geofences", geofenceBody("x", truck)).expectStatus().isForbidden();
         send(staff, HttpMethod.PUT, "/my-settings", Map.of("alertEmails", true)).expectStatus().isForbidden();
         send(staff, HttpMethod.DELETE, "/support-access", null).expectStatus().isForbidden();
-        for (var closed : List.of("/members", "/audit-events", "/organization", "/erasures", "/tracking/quarantine", "/support-access", "/my-settings")) {
+        for (var closed : List.of("/entities/" + truck.entityId(), "/sources/" + truck.sourceId() + "/assignments", "/members", "/audit-events", "/organization", "/erasures", "/tracking/quarantine", "/support-access", "/my-settings")) {
             get(staff, closed).expectStatus().isForbidden();
         }
         get(staff(other), "/tracking/latest").expectStatus().isForbidden();
@@ -123,7 +123,18 @@ class SupportAccessTests extends HttpTest {
         get(new Session(admin.organizationId(), outsider.userId(), outsider.token()), "/alerts").expectStatus().isForbidden();
         asPlatformAdministrator(HttpMethod.POST, "/platform/organizations/" + admin.organizationId() + "/suspension", null)
                 .expectStatus().isNoContent();
-        get(staff(admin), "/alerts").expectStatus().isForbidden();
+        get(staff(admin), "/alerts").expectStatus().isForbidden().expectBody()
+                .jsonPath("$.detail").value(String.class, detail -> assertThat(detail).contains("suspended"));
+        // Whoever has no grant does not learn that either.
+        asPlatformAdministrator(HttpMethod.POST, "/platform/organizations/" + outsider.organizationId() + "/suspension", null)
+                .expectStatus().isNoContent();
+        get(staff(outsider), "/alerts").expectStatus().isForbidden().expectBody()
+                .jsonPath("$.detail").value(String.class, detail -> assertThat(detail).contains("Not a member"));
+
+        asPlatformAdministrator(HttpMethod.DELETE, "/platform/organizations/" + admin.organizationId() + "/suspension", null)
+                .expectStatus().isNoContent();
+        assertThat(HttpTest.<List<String>>read(get(admin, "/audit-events"), "$.items[*].action")).as("nothing was seen")
+                .containsExactly("ORGANIZATION_REACTIVATED", "ORGANIZATION_SUSPENDED", "SUPPORT_ACCESS_GRANTED", "ORGANIZATION_CREATED");
     }
 
     private List<String> views(Tracked truck) {

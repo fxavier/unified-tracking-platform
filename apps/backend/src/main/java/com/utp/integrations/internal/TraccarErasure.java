@@ -33,13 +33,19 @@ class TraccarErasure {
             if (due.isEmpty()) {
                 return;
             }
-            try {
+            attempt(() -> {
                 var devices = traccar.devices();
-                due.forEach(period -> erase(period, devices));
-            } catch (RuntimeException e) {
-                log.warn("Erasing in Traccar failed and will be tried again: {}", e.getClass().getSimpleName());
-            }
+                due.forEach(period -> attempt(() -> erase(period, devices)));
+            });
         });
+    }
+
+    private static void attempt(Runnable work) {
+        try {
+            work.run();
+        } catch (RuntimeException e) {
+            log.warn("Erasing in Traccar failed and will be tried again: {}", e.getClass().getSimpleName());
+        }
     }
 
     private void erase(Erasures.ProviderPeriod period, Map<String, Long> devices) {
