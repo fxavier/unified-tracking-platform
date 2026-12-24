@@ -67,7 +67,7 @@ A person who belongs to an organization and can use UTP on its behalf, for all o
 _Avoid_: User, recipient, contact
 
 **Offline**:
-The condition of a tracked entity whose source has been silent for longer than expected. It says nothing about the cause: no signal and a disabled tracker look the same.
+The condition of a tracked entity whose source has been silent for longer than expected. It says nothing about the cause: no signal and a disabled tracker look the same. A source that reports without knowing where it is, is not silent.
 _Avoid_: Disconnected, inactive, lost
 
 **Power disconnected**:

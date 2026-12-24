@@ -56,20 +56,48 @@ class ReconciliationTests extends HttpTest {
         var truck = trackedVehicle(admin);
         reconcile();
         report(truck, now.minusSeconds(50), -25.90, 32.6);
-        report(truck.imei(), now.minusSeconds(40), 0, 0, Map.of("valid", false)).expectStatus().isNoContent();
-        TRACCAR.received(truck.imei(), now.minusSeconds(50), Instant.now(), -25.90, 32.6);
+        var withoutFix = Map.<String, Object>of("valid", false, "serverTime", clock.instant().toString());
+        report(truck.imei(), now.minusSeconds(40), 0, 0, withoutFix).expectStatus().isNoContent();
+        TRACCAR.received(truck.imei(), now.minusSeconds(50), now, -25.90, 32.6);
         var reportedAt = lastReportedAt(admin);
         assertThat(reportedAt).isNotNull();
 
         clock.advance(Duration.ofMinutes(30));
         reconcile();
-        // Nor does one that is in quarantine already.
-        report(truck.imei(), now.minusSeconds(40), 0, 0, Map.of("valid", false)).expectStatus().isNoContent();
+        // Nor does Traccar trying again to deliver what UTP already has.
+        report(truck.imei(), now.minusSeconds(40), 0, 0, withoutFix).expectStatus().isNoContent();
         assertThat(lastReportedAt(admin)).isEqualTo(reportedAt);
 
         TRACCAR.received(truck.imei(), now.minusSeconds(30), Instant.now(), -25.91, 32.6);
         reconcile();
         assertThat(lastReportedAt(admin)).isNotEqualTo(reportedAt);
+    }
+
+    @Test
+    void aMissedReportCountsFromWhenTraccarReceivedIt() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        reconcile();
+        report(truck, now, -25.90, 32.6);
+        clock.advance(Duration.ofHours(3));
+        runJob("ConditionMonitor.checkForSilence");
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNull());
+        // The old place again, both before and after the entity went offline.
+        TRACCAR.received(truck.imei(), now, now.plus(Duration.ofHours(1)), -25.90, 32.6);
+        reconcile();
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNull());
+        var received = now.plus(Duration.ofMinutes(150));
+        // Long enough for the next run to read everything again, old places included.
+        clock.advance(Duration.ofMinutes(30));
+        TRACCAR.received(truck.imei(), now, received, -25.90, 32.6);
+        reconcile();
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isEqualTo(received.toString()));
+        assertThat(lastReportedAt(admin)).isEqualTo(received.toString());
+
+        clock.advance(Duration.ofMinutes(61));
+        reconcile();
+        runJob("ConditionMonitor.checkForSilence");
+        assertThat(alerts(admin)).as("silent for more than two hours since then").hasSize(2);
     }
 
     @Test
@@ -169,6 +197,26 @@ class ReconciliationTests extends HttpTest {
         report(theirs, clock.instant(), -25.91, 32.6);
         assertThat(HttpTest.<List<?>>read(get(next, "/tracking/latest"), "$.positions")).hasSize(1);
         post(previous, "/sources", Map.of("externalId", truck.imei())).expectStatus().isEqualTo(409);
+    }
+
+    @Test
+    void aPlaceFromThePreviousOwnerIsNotStoredButShowsThatTheTrackerReports() {
+        var previous = newOrganization();
+        var truck = trackedVehicle(previous);
+        report(truck, now, -25.91, 32.6);
+        post(previous, "/sources/" + truck.sourceId() + "/revoke", null).expectStatus().isNoContent();
+        clock.advance(Duration.ofHours(1));
+        var next = newOrganization();
+        var other = vehicle(next, "AAA-1");
+        String tracker = read(post(next, "/sources", Map.of("externalId", truck.imei())).expectStatus().isCreated(), "$.id");
+        assign(next, tracker, other, null).expectStatus().isCreated();
+        clock.advance(Duration.ofMinutes(1));
+        assertThat(lastReportedAt(next)).isNull();
+
+        report(truck, now, -25.91, 32.6);
+        assertThat(lastReportedAt(next)).isNotNull();
+        assertThat(HttpTest.<List<?>>read(get(next, "/tracking/latest"), "$.positions")).isEmpty();
+        assertThat(HttpTest.<List<?>>read(get(next, "/tracking/quarantine"), "$")).isEmpty();
     }
 
     @Test

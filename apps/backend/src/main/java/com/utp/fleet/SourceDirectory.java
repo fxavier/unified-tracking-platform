@@ -64,8 +64,8 @@ public class SourceDirectory {
     /** Whether or not what it sent could be used. */
     @Transactional
     public void reported(UUID sourceId, Instant at) {
-        jdbc.sql("UPDATE tracking_source SET last_received_at = greatest(last_received_at, ?) WHERE id = ?")
-                .params(Timestamp.from(at), sourceId).update();
+        jdbc.sql("UPDATE tracking_source SET last_received_at = :at WHERE id = :id AND (last_received_at IS NULL OR last_received_at < :at)")
+                .param("at", Timestamp.from(at)).param("id", sourceId).update();
     }
 
     public Instant registeredAt(UUID sourceId) {

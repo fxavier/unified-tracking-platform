@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import com.utp.fleet.EntitySettings;
 import com.utp.fleet.EntityUnarchived;
 import com.utp.organization.Organizations;
+import com.utp.organization.Suspensions;
 import com.utp.organization.Tenant;
 import com.utp.tracking.ConditionChanged.Type;
 import org.springframework.context.ApplicationEventPublisher;
@@ -61,11 +62,27 @@ class ConditionMonitor implements PositionBatchProcessor {
         this.clock = clock;
     }
 
-    /** The entity has been heard from, even if only with a late position. */
-    void heard(UUID entityId, Instant now) {
-        jdbc.sql("UPDATE latest_position SET last_received_at = ? WHERE entity_id = ?")
-                .params(Timestamp.from(now), entityId).update();
-        end(entityId, Type.OFFLINE, now);
+    /** The entity's tracker reported, whether or not it knew where it was. */
+    void heard(UUID entityId, Instant at, Instant now) {
+        jdbc.sql("UPDATE latest_position SET last_received_at = :at WHERE entity_id = :entity AND last_received_at < :at")
+                .param("at", Timestamp.from(at)).param("entity", entityId).update();
+        jdbc.sql("SELECT started_at FROM entity_condition WHERE entity_id = ? AND type = 'OFFLINE' AND id IS NOT NULL")
+                .param(entityId).query(Timestamp.class).optional()
+                // UTP may learn only now of a report from before the entity went offline. It ends the condition only if the
+                // entity has not been silent for too long since.
+                .filter(startedAt -> !startedAt.toInstant().isAfter(at) || !isSilent(entityId, now))
+                .ifPresent(startedAt -> end(entityId, Type.OFFLINE, at));
+    }
+
+    private boolean isSilent(UUID entityId, Instant now) {
+        var reactivatedAt = reactivatedAt(organizations.suspensions());
+        return settings.tracked(now).stream().filter(entity -> entity.entityId().equals(entityId))
+                .anyMatch(entity -> silentSince(entity, reactivatedAt, now).isPresent());
+    }
+
+    /** Recording may have stopped during a suspension, so silence counts only from its end. */
+    private static Instant reactivatedAt(Suspensions suspensions) {
+        return suspensions.lastEnd().orElse(Instant.EPOCH);
     }
 
     @EventListener
@@ -135,8 +152,7 @@ class ConditionMonitor implements PositionBatchProcessor {
                 return;
             }
             var now = clock.instant();
-            // Recording may have stopped during a suspension, so silence counts only from its end.
-            var reactivatedAt = suspensions.lastEnd().orElse(Instant.EPOCH);
+            var reactivatedAt = reactivatedAt(suspensions);
             var tracked = settings.tracked(now).stream()
                     .collect(Collectors.toMap(EntitySettings.Tracked::entityId, Function.identity(), (a, b) -> a, TreeMap::new));
             tracked.forEach((entityId, entity) -> {
