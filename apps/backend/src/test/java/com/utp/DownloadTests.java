@@ -135,6 +135,9 @@ class DownloadTests extends HttpTest {
         var never = refusal(link + "x");
         assertThat(never).contains("Esta ligação não funciona", "lang=\"pt\"", "width=device-width");
         assertThat(refusal(link.replace(admin.organizationId().toString(), newOrganization().organizationId().toString()))).isEqualTo(never);
+        for (var odd : List.of("abc/x", admin.organizationId() + "/%C3%A9%20%3Cx%3E", "abc/%C3%A9%20%3Cx%3E")) {
+            assertThat(refusal("/api/v1/downloads/" + odd)).isEqualTo(never);
+        }
         suspend(admin);
         assertThat(refusal(link)).isEqualTo(never);
         reactivate(admin);

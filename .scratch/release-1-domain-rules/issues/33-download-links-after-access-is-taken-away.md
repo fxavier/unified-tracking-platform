@@ -37,3 +37,7 @@ Decisions:
 - Who made an older file is not recorded, so those links stop when this version is deployed: at most 15 minutes, or 24 hours for a privacy export, which staff can make again.
 
 Limits: a file that was already downloaded stays with whoever has it. An account that is only disabled in Keycloak keeps its links until they expire, because UTP looks at the membership. If the previous version is put back, it checks only the time.
+
+The emails of a privacy export go out one by one while the entity is locked, so a slow mail server holds up that entity's new positions for as long as all of them take. A link that arrives before the last email is sent works only once all are. One address that is always refused blocks the export for all administrators, as before.
+
+2026-12-24: After review, a link whose organization is not a valid identifier gives the same page as any other that opens nothing, instead of an error that quotes it. Added to `theAnswerIsTheSameWhetherTheExportExistsOrNot`.

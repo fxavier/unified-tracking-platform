@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.utp.audit.Purpose;
@@ -157,12 +158,22 @@ class ReportController {
     /** Needs no sign-in: whoever holds the link may use it while it works, which is why it is unguessable and lasts briefly. */
     @GetMapping("/downloads/{organizationId}/{token}")
     @PreAuthorize("permitAll()")
-    ResponseEntity<byte[]> download(@PathVariable UUID organizationId, @PathVariable String token) {
-        return Tenant.callAs(organizationId, () -> exports.open(token)).map(ReportController::attachment)
+    ResponseEntity<byte[]> download(@PathVariable String organizationId, @PathVariable String token) {
+        return open(organizationId, token).map(ReportController::attachment)
                 // The same whatever the reason, because anyone may hold a link.
                 .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore())
                         .contentType(new MediaType("text", "html", StandardCharsets.UTF_8))
                         .body(NOTHING.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private Optional<ExportService.File> open(String organizationId, String token) {
+        UUID id;
+        try {
+            id = UUID.fromString(organizationId);
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+        return Tenant.callAs(id, () -> exports.open(token));
     }
 
     private static ResponseEntity<byte[]> attachment(ExportService.File file) {
