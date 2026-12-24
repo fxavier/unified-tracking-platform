@@ -23,3 +23,5 @@
 ## Comments
 
 2026-12-24: Done. Highest zoom 14 (324 MB); 15 would be 861 MB. Served by UTP's own web server, so the content security policy can forbid every other address. Size, build date, refresh steps and loading times are in `docs/runbooks/map.md`.
+
+2026-12-24: The web app always asks its own address for `/map/mozambique.pmtiles`. Only the directory behind it is a setting, because the security policy allows no other address.
