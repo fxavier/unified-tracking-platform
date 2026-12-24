@@ -18,6 +18,9 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 public class HistoryRequests {
 
+    /** Of positions one by one. Reports made from them may cover more. */
+    public static final Duration LONGEST_HISTORY = Duration.ofDays(7);
+
     private final EntityAccess access;
     private final Audit audit;
 

@@ -29,7 +29,7 @@ class SecurityConfiguration {
                 .authorizeHttpRequests(requests -> requests
                         // Otherwise a failure is reported as 403 instead of 500.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers("/actuator/health", "/api/v1/downloads/**").permitAll()
                         .requestMatchers("/api/v1/**").authenticated()
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(server -> server.jwt(jwt -> jwt.jwtAuthenticationConverter(token ->

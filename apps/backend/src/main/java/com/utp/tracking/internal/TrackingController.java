@@ -1,7 +1,6 @@
 package com.utp.tracking.internal;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -36,8 +35,6 @@ class TrackingController {
     record QuarantineSummary(UUID sourceId, String reason, long count, Instant lastReceivedAt) {
     }
 
-    private static final Duration LONGEST_HISTORY = Duration.ofDays(7);
-
     private final HistoryRequests requests;
     private final PositionHistory history;
     private final JdbcClient jdbc;
@@ -70,7 +67,7 @@ class TrackingController {
     @PreAuthorize("hasAuthority('tracking:read_history')")
     List<Position> history(@PathVariable UUID id, @RequestParam Instant from, @RequestParam Instant to,
             @RequestParam Purpose purpose) {
-        requests.authorize("HISTORY_VIEWED", id, from, to, purpose, LONGEST_HISTORY);
+        requests.authorize("HISTORY_VIEWED", id, from, to, purpose, HistoryRequests.LONGEST_HISTORY);
         return history.between(id, from, to);
     }
 

@@ -32,6 +32,9 @@ export const actions: Record<string, string> = {
   MEMBER_REMOVED: 'Membro removido',
   MEMBER_ACCESS_CHANGED: 'Acesso de um membro alterado',
   HISTORY_VIEWED: 'Histórico consultado',
+  TRIPS_VIEWED: 'Viagens consultadas',
+  HISTORY_EXPORTED: 'Histórico exportado',
+  TRIPS_EXPORTED: 'Viagens exportadas',
   NOT_FOUND: 'Pedido de um registo inexistente',
 }
 

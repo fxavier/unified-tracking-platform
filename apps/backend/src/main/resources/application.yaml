@@ -49,6 +49,11 @@ management:
       show-components: always
 
 utp:
+  # When a trip starts and ends (FR-007).
+  trips:
+    speed-kmh: 5
+    start: 2m
+    stop: 5m
   # Where people open the web app. Links in emails start with it.
   public-url: ${UTP_PUBLIC_URL:http://localhost:8080/}
   traccar:

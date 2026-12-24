@@ -73,10 +73,13 @@ const byStatus: Record<number, string> = {
 
 export function ErrorMessage({ error }: { error: Error | null }) {
   if (!error) return null
-  const known = error instanceof ApiError ? byStatus[error.status] : undefined
+  return <Problem>{(error instanceof ApiError && byStatus[error.status]) || 'Ocorreu um erro. Tente novamente.'}</Problem>
+}
+
+export function Problem({ children }: { children: ReactNode }) {
   return (
     <p role="alert" className="mt-2 text-sm font-medium text-red-700">
-      {known ?? 'Ocorreu um erro. Tente novamente.'}
+      {children}
     </p>
   )
 }

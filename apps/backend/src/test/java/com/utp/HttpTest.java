@@ -27,6 +27,8 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
+import org.springframework.scheduling.config.ScheduledTask;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -66,6 +68,8 @@ abstract class HttpTest {
         registry.add("spring.flyway.password", POSTGRES::getPassword);
         registry.add("utp.public-url", () -> "http://localhost:8080/");
         registry.add("utp.traccar.secret", () -> TRACCAR_SECRET);
+        // Tests start scheduled work themselves.
+        registry.add("utp.jobs.initial-delay", () -> "P1D");
         registry.add("utp.keycloak.client-secret", () -> "utp-backend");
     }
 
@@ -102,6 +106,9 @@ abstract class HttpTest {
     JsonMapper json;
     @Autowired
     MovableClock clock;
+
+    @Autowired
+    ScheduledAnnotationBeanPostProcessor scheduler;
 
     @AfterEach
     void returnToThePresent() {
@@ -172,6 +179,12 @@ abstract class HttpTest {
     RestTestClient.ResponseSpec history(Session session, String entityId, Instant from, Instant to, String purpose) {
         return get(session, "/tracking/entities/" + entityId + "/history?from=" + from + "&to=" + to
                 + (purpose == null ? "" : "&purpose=" + purpose));
+    }
+
+    /** Runs one scheduled method now, instead of waiting for it. */
+    void runJob(String classAndMethod) {
+        scheduler.getScheduledTasks().stream().map(ScheduledTask::getTask)
+                .filter(task -> task.toString().endsWith("." + classAndMethod)).findFirst().orElseThrow().getRunnable().run();
     }
 
     static final UUID PLATFORM_ADMINISTRATOR = UUID.randomUUID();

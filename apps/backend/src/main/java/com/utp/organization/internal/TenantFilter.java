@@ -38,7 +38,8 @@ class TenantFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         var path = request.getServletPath();
-        return !path.startsWith("/api/v1/") || path.startsWith("/api/v1/platform/") || path.equals("/api/v1/me");
+        return !path.startsWith("/api/v1/") || path.startsWith("/api/v1/platform/")
+                || path.startsWith("/api/v1/downloads/") || path.equals("/api/v1/me");
     }
 
     @Override
