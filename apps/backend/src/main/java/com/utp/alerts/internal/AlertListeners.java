@@ -4,6 +4,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.UUID;
 
+import com.utp.audit.Erasures;
 import com.utp.geofencing.CrossingRecorded;
 import com.utp.geofencing.Crossings;
 import com.utp.organization.Organizations;
@@ -26,11 +27,13 @@ class AlertListeners {
     private final Crossings crossings;
     private final Organizations organizations;
     private final JdbcClient jdbc;
+    private final Erasures erasures;
     private final TransactionTemplate newTransaction;
     private final Clock clock;
 
     AlertListeners(Crossings crossings, Organizations organizations, JdbcClient jdbc, PlatformTransactionManager transactions,
-            Clock clock) {
+            Erasures erasures, Clock clock) {
+        this.erasures = erasures;
         this.clock = clock;
         this.crossings = crossings;
         this.organizations = organizations;
@@ -48,9 +51,13 @@ class AlertListeners {
 
     @TransactionalEventListener
     void on(ConditionChanged event) {
-        Tenant.runAs(event.organizationId(), () -> newTransaction.executeWithoutResult(status ->
-                // The end may be handled before a start that failed at first, so either can create the alert.
-                jdbc.sql("""
+        Tenant.runAs(event.organizationId(), () -> newTransaction.executeWithoutResult(status -> {
+            // A delayed event must not bring back what has been erased since.
+            if (erasures.ofEntity(event.entityId()).test(event.startedAt())) {
+                return;
+            }
+            // The end may be handled before a start that failed at first, so either can create the alert.
+            jdbc.sql("""
                                 INSERT INTO alert (id, organization_id, entity_id, type, occurred_at, ended_at, created_at, email_due_at)
                                 VALUES (:id, :organization, :entity, :type, :start, :end, :now, :now)
                                 ON CONFLICT (id) DO UPDATE SET ended_at = coalesce(alert.ended_at, EXCLUDED.ended_at)
@@ -59,7 +66,8 @@ class AlertListeners {
                         .param("type", event.type().name()).param("start", Timestamp.from(event.startedAt()))
                         .param("now", Timestamp.from(clock.instant()))
                         .param("end", event.endedAt() == null ? null : Timestamp.from(event.endedAt()))
-                        .update()));
+                        .update();
+        }));
     }
 
     private boolean raisesAlert(Crossings.Crossing crossing) {

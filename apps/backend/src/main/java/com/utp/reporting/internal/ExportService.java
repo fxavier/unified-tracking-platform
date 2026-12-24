@@ -15,6 +15,8 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.utp.audit.EntityDataHolder;
+import com.utp.audit.Erasure;
 import com.utp.organization.Organizations;
 import com.utp.organization.Tenant;
 import com.utp.tracking.Position;
@@ -25,7 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** Files leave UTP through a link that nobody can guess and that soon stops working. */
 @Component
-class ExportService {
+class ExportService implements EntityDataHolder {
 
     record Link(String path, Instant expiresAt) {
     }
@@ -74,6 +76,12 @@ class ExportService {
     public void deleteOldFiles() {
         organizations.forEach(() -> jdbc.sql("DELETE FROM export_file WHERE created_at < ?")
                 .param(Timestamp.from(clock.instant().minus(FILE_LASTS))).update());
+    }
+
+    @Override
+    public void erase(Erasure erasure) {
+        jdbc.sql("DELETE FROM export_file WHERE entity_id = ? AND period && tstzrange(?, ?)")
+                .params(erasure.entityId(), Timestamp.from(erasure.from()), Timestamp.from(erasure.to())).update();
     }
 
     // Semicolons, decimal commas and a byte order mark: what a spreadsheet set to Portuguese opens correctly.

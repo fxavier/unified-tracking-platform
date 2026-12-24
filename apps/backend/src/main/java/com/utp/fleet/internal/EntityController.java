@@ -6,6 +6,7 @@ import java.util.UUID;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -48,6 +49,13 @@ class EntityController {
     @PreAuthorize("hasAuthority('fleet:manage')")
     EntityView update(@PathVariable UUID id, @Valid @RequestBody EntityDetails details) {
         return service.update(id, details);
+    }
+
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('privacy:manage')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(@PathVariable UUID id) {
+        service.delete(id);
     }
 
     @PostMapping("/{id}/archive")

@@ -11,6 +11,7 @@ import { MapPage } from './pages/MapPage'
 import { MembersPage } from './pages/MembersPage'
 import { OrganizationPage } from './pages/OrganizationPage'
 import { PlatformPage } from './pages/PlatformPage'
+import { PrivacyPage } from './pages/PrivacyPage'
 import { TrackersPage } from './pages/TrackersPage'
 import { PurposeContext } from './purpose'
 import { Button, ErrorMessage, Select } from './ui'
@@ -26,6 +27,7 @@ const pages: Entry[] = [
   { path: '#/trackers', label: 'Rastreadores', permission: 'fleet:read', page: <TrackersPage /> },
   { path: '#/members', label: 'Membros', permission: 'members:manage', page: <MembersPage /> },
   { path: '#/organization', label: 'Organização', permission: 'organization:read', page: <OrganizationPage /> },
+  { path: '#/privacy', label: 'Privacidade', permission: 'privacy:manage', page: <PrivacyPage /> },
   { path: '#/audit', label: 'Auditoria', permission: 'audit:read', page: <AuditPage /> },
 ]
 

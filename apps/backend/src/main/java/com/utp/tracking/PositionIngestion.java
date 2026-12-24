@@ -12,6 +12,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import com.utp.audit.Erasures;
 import com.utp.fleet.SourceDirectory;
 import com.utp.organization.Tenant;
 import io.micrometer.core.instrument.Counter;
@@ -31,6 +32,8 @@ public class PositionIngestion {
     private final SourceDirectory sources;
     private final List<PositionBatchProcessor> processors;
     private final ConditionMonitor conditions;
+    private final TrackingLocks locks;
+    private final Erasures erasures;
     private final JdbcClient jdbc;
     private final TransactionTemplate transaction;
     private final JsonMapper json;
@@ -38,7 +41,10 @@ public class PositionIngestion {
     private final Counter unknown;
 
     PositionIngestion(SourceDirectory sources, List<PositionBatchProcessor> processors, ConditionMonitor conditions,
-            JdbcClient jdbc, TransactionTemplate transaction, JsonMapper json, Clock clock, MeterRegistry metrics) {
+            TrackingLocks locks, Erasures erasures, JdbcClient jdbc, TransactionTemplate transaction, JsonMapper json,
+            Clock clock, MeterRegistry metrics) {
+        this.locks = locks;
+        this.erasures = erasures;
         this.sources = sources;
         this.processors = processors;
         this.conditions = conditions;
@@ -58,7 +64,7 @@ public class PositionIngestion {
             var source = sources.find(batch.getKey().getFirst(), batch.getKey().getLast());
             if (source.isPresent()) {
                 stored += Tenant.callAs(source.get().organizationId(), () ->
-                        transaction.execute(status -> store(source.get().sourceId(), batch.getValue())));
+                        transaction.execute(status -> store(source.get().sourceId(), batch.getKey().getLast(), batch.getValue())));
             } else {
                 // Nothing about it is kept, because it belongs to nobody.
                 unknown.increment(batch.getValue().size());
@@ -67,11 +73,17 @@ public class PositionIngestion {
         return stored;
     }
 
-    private int store(UUID sourceId, List<IncomingPosition> batch) {
+    private int store(UUID sourceId, String externalId, List<IncomingPosition> batch) {
         var now = clock.instant();
+        locks.source(externalId);
+        var erased = erasures.ofSource(externalId);
         // Sorted by entity, so that two transactions always take the locks below in the same order.
         var byEntity = new TreeMap<UUID, List<IncomingPosition>>();
         for (var position : batch) {
+            // Before anything is stored, the quarantine included.
+            if (erased.test(position.recordedAt())) {
+                continue;
+            }
             var problem = problemWith(position, now);
             var entity = problem == null ? sources.entityAt(sourceId, position.recordedAt()) : Optional.<UUID>empty();
             if (entity.isPresent()) {
@@ -83,10 +95,12 @@ public class PositionIngestion {
         int total = 0;
         for (var entry : byEntity.entrySet()) {
             var entityId = entry.getKey();
-            conditions.lock(entityId);
+            locks.entity(entityId);
             var latest = jdbc.sql("SELECT recorded_at FROM latest_position WHERE entity_id = ?").param(entityId)
                     .query(Timestamp.class).optional().map(Timestamp::toInstant).orElse(Instant.MIN);
+            var erasedForEntity = erasures.ofEntity(entityId);
             var stored = entry.getValue().stream()
+                    .filter(position -> !erasedForEntity.test(position.recordedAt()))
                     .sorted(Comparator.comparing(IncomingPosition::recordedAt))
                     .filter(position -> insert(sourceId, entityId, position, now))
                     .toList();

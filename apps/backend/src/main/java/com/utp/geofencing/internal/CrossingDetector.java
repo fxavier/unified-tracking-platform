@@ -51,15 +51,15 @@ class CrossingDetector implements PositionBatchProcessor {
                 .params(position.longitude(), position.latitude(), entityId).query(State.class).list();
         for (var state : states) {
             if (state.inside() == null) {
-                save(entityId, state.geofenceId(), state.insideNow(), null);
+                save(entityId, state.geofenceId(), state.insideNow(), null, position.recordedAt());
             } else if (state.inside() == state.insideNow()) {
                 if (state.pendingSince() != null) {
-                    save(entityId, state.geofenceId(), state.inside(), null);
+                    save(entityId, state.geofenceId(), state.inside(), null, position.recordedAt());
                 }
             } else if (state.pendingSince() == null) {
-                save(entityId, state.geofenceId(), state.inside(), position.recordedAt());
+                save(entityId, state.geofenceId(), state.inside(), position.recordedAt(), position.recordedAt());
             } else {
-                save(entityId, state.geofenceId(), state.insideNow(), null);
+                save(entityId, state.geofenceId(), state.insideNow(), null, position.recordedAt());
                 record(entityId, state);
             }
         }
@@ -79,9 +79,12 @@ class CrossingDetector implements PositionBatchProcessor {
         }
     }
 
-    private void save(UUID entityId, UUID geofenceId, boolean inside, Instant pendingSince) {
-        jdbc.sql("UPDATE geofence_entity SET inside = :inside, pending_since = :since WHERE geofence_id = :geofence AND entity_id = :entity")
+    private void save(UUID entityId, UUID geofenceId, boolean inside, Instant pendingSince, Instant evaluatedAt) {
+        jdbc.sql("""
+                        UPDATE geofence_entity SET inside = :inside, pending_since = :since, evaluated_at = :at
+                        WHERE geofence_id = :geofence AND entity_id = :entity
+                        """)
                 .param("inside", inside).param("since", pendingSince == null ? null : Timestamp.from(pendingSince))
-                .param("geofence", geofenceId).param("entity", entityId).update();
+                .param("at", Timestamp.from(evaluatedAt)).param("geofence", geofenceId).param("entity", entityId).update();
     }
 }

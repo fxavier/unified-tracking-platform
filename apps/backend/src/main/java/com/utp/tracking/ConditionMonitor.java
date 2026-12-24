@@ -41,26 +41,21 @@ class ConditionMonitor implements PositionBatchProcessor {
     private record Started(UUID id, Instant startedAt) {
     }
 
+    private final TrackingLocks locks;
     private final JdbcClient jdbc;
     private final EntitySettings settings;
     private final Organizations organizations;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    ConditionMonitor(JdbcClient jdbc, EntitySettings settings, Organizations organizations, ApplicationEventPublisher events,
-            Clock clock) {
+    ConditionMonitor(TrackingLocks locks, JdbcClient jdbc, EntitySettings settings, Organizations organizations,
+            ApplicationEventPublisher events, Clock clock) {
+        this.locks = locks;
         this.jdbc = jdbc;
         this.settings = settings;
         this.organizations = organizations;
         this.events = events;
         this.clock = clock;
-    }
-
-    /** Lets one transaction at a time work on an entity. Several must be locked in their natural order. */
-    void lock(UUID entityId) {
-        // A row lock would not cover the very first position.
-        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))").param(entityId.toString())
-                .query((row, number) -> 0).single();
     }
 
     /** The entity has been heard from, even if only with a late position. */
@@ -129,7 +124,7 @@ class ConditionMonitor implements PositionBatchProcessor {
                     .collect(Collectors.toMap(EntitySettings.Tracked::entityId, Function.identity(), (a, b) -> a, TreeMap::new));
             tracked.forEach((entityId, entity) -> {
                 if (silentSince(entity, now).isPresent()) {
-                    lock(entityId);
+                    locks.entity(entityId);
                     // Asked again, because a position may have arrived just before the lock.
                     silentSince(entity, now).ifPresent(since -> start(entityId, Type.OFFLINE, since));
                 }

@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import com.utp.audit.Audit;
 import com.utp.fleet.EntityAccess;
+import com.utp.fleet.EntityInUse;
 import com.utp.organization.CurrentMember;
 import com.utp.organization.NotFoundException;
 import com.utp.organization.Tenant;
@@ -23,11 +24,13 @@ class EntityService {
     private final AssignmentRepository assignments;
     private final EntityAccess access;
     private final JdbcClient jdbc;
+    private final List<EntityInUse> inUse;
     private final Audit audit;
     private final Clock clock;
 
     EntityService(TrackedEntityRepository entities, AssignmentRepository assignments, EntityAccess access,
-            JdbcClient jdbc, Audit audit, Clock clock) {
+            JdbcClient jdbc, List<EntityInUse> inUse, Audit audit, Clock clock) {
+        this.inUse = inUse;
         this.access = access;
         this.jdbc = jdbc;
         this.entities = entities;
@@ -76,6 +79,17 @@ class EntityService {
         assignments.endCurrentOfEntity(id, clock.instant());
         record("ENTITY_ARCHIVED", id);
         return entity.toView();
+    }
+
+    /** Removes the entity itself. Its positions have to be erased first, so that nothing personal goes by accident or stays behind. */
+    public void delete(UUID id) {
+        var entity = find(id);
+        if (inUse.stream().anyMatch(holder -> holder.hasData(id))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Erase the positions of this entity first");
+        }
+        entities.delete(entity);
+        entities.flush();
+        record("ENTITY_DELETED", id);
     }
 
     TrackedEntity find(UUID id) {

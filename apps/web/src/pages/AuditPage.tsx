@@ -38,6 +38,8 @@ export const actions: Record<string, string> = {
   GEOFENCE_CREATED: 'Geocerca criada',
   GEOFENCE_UPDATED: 'Geocerca alterada',
   GEOFENCE_DELETED: 'Geocerca eliminada',
+  DATA_ERASED: 'Dados de localização apagados',
+  ENTITY_DELETED: 'Veículo ou ativo eliminado',
   NOT_FOUND: 'Pedido de um registo inexistente',
 }
 
