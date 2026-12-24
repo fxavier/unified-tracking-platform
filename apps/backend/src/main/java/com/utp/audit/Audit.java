@@ -73,7 +73,8 @@ public class Audit {
                 .param("from", from == null ? null : from.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("to", to == null ? null : to.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("purpose", purpose == null ? null : purpose.name()).param("now", Timestamp.from(clock.instant()))
-                .param("staff", staffName())
+                // Without an actor the record is not to say who it was.
+                .param("staff", actorId == null ? null : staffName())
                 .update();
     }
 }
