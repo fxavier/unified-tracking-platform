@@ -5,11 +5,14 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.utp.fleet.EntityUnarchived;
 import com.utp.geofencing.CrossingRecorded;
 import com.utp.organization.Tenant;
 import com.utp.tracking.Position;
 import com.utp.tracking.PositionBatchProcessor;
+import com.utp.tracking.TrackingLocks;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -24,10 +27,19 @@ class CrossingDetector implements PositionBatchProcessor {
 
     private final JdbcClient jdbc;
     private final ApplicationEventPublisher events;
+    private final TrackingLocks locks;
 
-    CrossingDetector(JdbcClient jdbc, ApplicationEventPublisher events) {
+    CrossingDetector(JdbcClient jdbc, ApplicationEventPublisher events, TrackingLocks locks) {
+        this.locks = locks;
         this.jdbc = jdbc;
         this.events = events;
+    }
+
+    /** Its geofences keep watching it, starting from its next position. */
+    @EventListener
+    void on(EntityUnarchived event) {
+        locks.entity(event.entityId());
+        jdbc.sql("UPDATE geofence_entity SET inside = NULL, pending_since = NULL WHERE entity_id = ?").param(event.entityId()).update();
     }
 
     @Override

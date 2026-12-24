@@ -195,6 +195,118 @@ class FleetTests extends HttpTest {
     }
 
     @Test
+    void anArchivedVehicleComesBackAsItWasButWithoutItsTracker() {
+        var ana = newOrganization();
+        String truck = read(post(ana, "/entities", Map.of("name", "Hilux", "speedLimitKmh", 90, "offlineAfterMinutes", 30,
+                "vehicle", Map.of("plate", "AAA-1", "make", "Toyota"))).expectStatus().isCreated(), "$.id");
+        var tracked = track(ana, truck);
+        var reported = clock.instant().minusSeconds(60).truncatedTo(ChronoUnit.SECONDS);
+        report(tracked, reported, -25.9, 32.6);
+        Object before = read(get(ana, "/entities/" + truck), "$");
+        post(ana, "/entities/" + truck + "/archive", null).expectStatus().isOk();
+        post(ana, "/entities", Map.of("name", "Copy", "vehicle", Map.of("plate", "AAA-1"))).expectStatus().isEqualTo(409);
+
+        assertThat((Object) read(post(ana, "/entities/" + truck + "/unarchive", null).expectStatus().isOk(), "$")).isEqualTo(before);
+        assertThat((Object) read(get(ana, "/entities/" + truck), "$")).isEqualTo(before);
+        assertThat(HttpTest.<List<?>>read(history(ana, truck, reported.minusSeconds(1), reported.plusSeconds(1), "OPERATIONS"), "$")).hasSize(1);
+        assertThat((Object) read(get(ana, "/sources"), "$[0].entityId")).isNull();
+        assign(ana, tracked.sourceId(), truck, null).expectStatus().isCreated();
+        assertThat(audited(ana, "ENTITY_UNARCHIVED")).containsExactly(truck);
+    }
+
+    @Test
+    void bringingBackAnEntityInUseOrTwiceChangesNothing() {
+        var ana = newOrganization();
+        var truck = trackedVehicle(ana);
+        post(ana, "/entities/" + truck.entityId() + "/unarchive", null).expectStatus().isOk()
+                .expectBody().jsonPath("$.status").isEqualTo("ACTIVE");
+        assertThat((Object) read(get(ana, "/sources"), "$[0].entityId")).isEqualTo(truck.entityId());
+        assertThat(audited(ana, "ENTITY_UNARCHIVED")).isEmpty();
+
+        post(ana, "/entities/" + truck.entityId() + "/archive", null).expectStatus().isOk();
+        post(ana, "/entities/" + truck.entityId() + "/unarchive", null).expectStatus().isOk();
+        assign(ana, truck.sourceId(), truck.entityId(), null).expectStatus().isCreated();
+        post(ana, "/entities/" + truck.entityId() + "/unarchive", null).expectStatus().isOk();
+        assertThat((Object) read(get(ana, "/sources"), "$[0].entityId")).isEqualTo(truck.entityId());
+        assertThat(audited(ana, "ENTITY_UNARCHIVED")).hasSize(1);
+    }
+
+    /** The open transaction stands for the first of the two, whose member then assigns a tracker at once. */
+    @Test
+    void ofTwoWhoBringBackAnEntityAtOnceTheSecondLeavesItsNewTracker() throws Exception {
+        var ana = newOrganization();
+        var truck = trackedVehicle(ana);
+        post(ana, "/entities/" + truck.entityId() + "/archive", null).expectStatus().isOk();
+        whileOpen(ana, () -> {
+            jdbc.sql("UPDATE tracked_entity SET status = 'ACTIVE' WHERE id = ?").param(UUID.fromString(truck.entityId())).update();
+            insertAssignment(ana, truck);
+        }, () -> post(ana, "/entities/" + truck.entityId() + "/unarchive", null).expectStatus().isOk());
+
+        assertThat((Object) read(get(ana, "/sources"), "$[0].entityId")).isEqualTo(truck.entityId());
+        assertThat(audited(ana, "ENTITY_UNARCHIVED")).isEmpty();
+    }
+
+    @Test
+    void archivingWaitsForBringingBackAndWins() throws Exception {
+        var ana = newOrganization();
+        var truck = trackedVehicle(ana);
+        post(ana, "/entities/" + truck.entityId() + "/archive", null).expectStatus().isOk();
+        whileOpen(ana, () -> jdbc.sql("UPDATE tracked_entity SET status = 'ACTIVE' WHERE id = ?")
+                        .param(UUID.fromString(truck.entityId())).update(),
+                () -> post(ana, "/entities/" + truck.entityId() + "/archive", null).expectStatus().isOk());
+
+        get(ana, "/entities/" + truck.entityId()).expectBody().jsonPath("$.status").isEqualTo("ARCHIVED");
+    }
+
+    @Test
+    void anEntityDeletedMeanwhileCannotBeBroughtBack() throws Exception {
+        var ana = newOrganization();
+        var generator = asset(ana, "Gerador");
+        post(ana, "/entities/" + generator + "/archive", null).expectStatus().isOk();
+        whileOpen(ana, () -> jdbc.sql("DELETE FROM tracked_entity WHERE id = ?").param(UUID.fromString(generator)).update(),
+                () -> post(ana, "/entities/" + generator + "/unarchive", null).expectStatus().isNotFound());
+    }
+
+    /** Assigning at the moment of archiving can leave this behind (ticket 34). */
+    @Test
+    void aTrackerLeftOnAnArchivedEntityIsTakenOffWhenItComesBack() {
+        var ana = newOrganization();
+        var truck = trackedVehicle(ana);
+        post(ana, "/entities/" + truck.entityId() + "/archive", null).expectStatus().isOk();
+        Tenant.runAs(ana.organizationId(), () -> transactions.executeWithoutResult(status -> insertAssignment(ana, truck)));
+        assertThat((Object) read(get(ana, "/sources"), "$[0].entityId")).isEqualTo(truck.entityId());
+
+        post(ana, "/entities/" + truck.entityId() + "/unarchive", null).expectStatus().isOk();
+        assertThat((Object) read(get(ana, "/sources"), "$[0].entityId")).isNull();
+    }
+
+    /** Sends the request while another member's transaction is open, and expects it to wait. */
+    private void whileOpen(Session session, Runnable change, Runnable request) throws Exception {
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var waiting = Tenant.callAs(session.organizationId(), () -> transactions.execute(status -> {
+                change.run();
+                var sent = thread.submit(request);
+                assertThatThrownBy(() -> sent.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return sent;
+            }));
+            waiting.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    private void insertAssignment(Session session, Tracked truck) {
+        jdbc.sql("""
+                        INSERT INTO source_assignment (id, organization_id, source_id, entity_id, valid_during)
+                        VALUES (gen_random_uuid(), ?, ?, ?, tstzrange(?, NULL))
+                        """)
+                .params(session.organizationId(), UUID.fromString(truck.sourceId()), UUID.fromString(truck.entityId()),
+                        Timestamp.from(clock.instant())).update();
+    }
+
+    private List<String> audited(Session session, String action) {
+        return read(get(session, "/audit-events"), "$.items[?(@.action == '" + action + "')].entityId");
+    }
+
+    @Test
     void aPlateIsUniqueWithinAnOrganizationOnly() {
         var ana = newOrganization();
         vehicle(ana, "AAA-1");
@@ -212,11 +324,12 @@ class FleetTests extends HttpTest {
 
         get(ana, "/entities/" + truck).expectStatus().isNotFound();
         post(ana, "/entities/" + truck + "/archive", null).expectStatus().isNotFound();
+        post(ana, "/entities/" + truck + "/unarchive", null).expectStatus().isNotFound();
         post(ana, "/sources/" + tracker + "/revoke", null).expectStatus().isNotFound();
         assign(ana, tracker(ana), truck, null).expectStatus().isNotFound();
 
         assertThat(HttpTest.<List<String>>read(get(ana, "/audit-events"), "$.items[?(@.action == 'NOT_FOUND')].entityId"))
-                .containsExactly(truck, tracker, truck, truck);
+                .containsExactly(truck, tracker, truck, truck, truck);
     }
 
     @Test

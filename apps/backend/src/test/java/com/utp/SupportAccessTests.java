@@ -63,6 +63,7 @@ class SupportAccessTests extends HttpTest {
         post(staff, "/exports", Map.of("entityId", truck.entityId(), "kind", "TRIPS", "purpose", "OPERATIONS",
                 "from", period.get("from"), "to", period.get("to"))).expectStatus().isForbidden();
         post(staff, "/entities", Map.of("name", "x")).expectStatus().isForbidden();
+        post(staff, "/entities/" + truck.entityId() + "/unarchive", null).expectStatus().isForbidden();
         post(staff, "/entities/" + truck.entityId() + "/erasure", period).expectStatus().isForbidden();
         post(staff, "/geofences", geofenceBody("x", truck)).expectStatus().isForbidden();
         send(staff, HttpMethod.PUT, "/my-settings", Map.of("alertEmails", true)).expectStatus().isForbidden();
