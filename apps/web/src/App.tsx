@@ -4,6 +4,7 @@ import { useAuth } from 'react-oidc-context'
 import { type Me, OrganizationContext, useApi } from './api'
 import { AuditPage } from './pages/AuditPage'
 import { FleetPage } from './pages/FleetPage'
+import { GeofencesPage } from './pages/GeofencesPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { MapPage } from './pages/MapPage'
 import { MembersPage } from './pages/MembersPage'
@@ -18,6 +19,7 @@ type Entry = { path: string; label: string; permission: string; page: ReactNode 
 const pages: Entry[] = [
   { path: '#/map', label: 'Mapa', permission: 'tracking:read', page: <MapPage /> },
   { path: '#/history', label: 'Histórico', permission: 'tracking:read_history', page: <HistoryPage /> },
+  { path: '#/geofences', label: 'Geocercas', permission: 'geofence:read', page: <GeofencesPage /> },
   { path: '#/fleet', label: 'Frota', permission: 'fleet:read', page: <FleetPage /> },
   { path: '#/trackers', label: 'Rastreadores', permission: 'fleet:read', page: <TrackersPage /> },
   { path: '#/members', label: 'Membros', permission: 'members:manage', page: <MembersPage /> },

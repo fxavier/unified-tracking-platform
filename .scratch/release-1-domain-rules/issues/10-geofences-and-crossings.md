@@ -4,13 +4,17 @@
 
 **Blocked by:** 07 (Positions on the live map)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** `../PRD.md`, user stories 12, 17
 
-- [ ] Geofences can be drawn, edited, deactivated and deleted on the map
-- [ ] A crossing is recorded after 2 consecutive positions on the new side; positions with accuracy worse than 100 m are ignored
-- [ ] The first evaluation sets the state without recording a crossing
-- [ ] A late position neither changes the state nor records a crossing
-- [ ] The same batch sent twice records each crossing once
-- [ ] Members see crossings only for entities they can access
+- [x] Geofences can be drawn, edited, deactivated and deleted on the map
+- [x] A crossing is recorded after 2 consecutive positions on the new side; positions with accuracy worse than 100 m are ignored
+- [x] The first evaluation sets the state without recording a crossing
+- [x] A late position neither changes the state nor records a crossing
+- [x] The same batch sent twice records each crossing once
+- [x] Members see crossings only for entities they can access
+
+## Comments
+
+2026-12-24: Verified by HTTP tests and in Chrome, drawing on the map and crossing with positions sent through Traccar. A crossing carries the time of the first of the two positions on the new side. Changing the shape or pausing a geofence starts again silently. A limited member sees and changes only the links to entities they can access. The map can be drawn on without a mouse.

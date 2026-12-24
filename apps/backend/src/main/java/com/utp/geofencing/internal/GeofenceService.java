@@ -1,0 +1,165 @@
+package com.utp.geofencing.internal;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Stream;
+
+import com.utp.audit.Audit;
+import com.utp.fleet.EntityAccess;
+import com.utp.organization.CurrentMember;
+import com.utp.organization.NotFoundException;
+import com.utp.organization.Tenant;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
+
+@Service
+@Transactional
+class GeofenceService {
+
+    record GeofenceView(UUID id, String name, GeofenceDetails.Circle circle, List<GeofenceDetails.Point> polygon,
+            boolean active, Set<UUID> entityIds) {
+    }
+
+    /** The shape as PostGIS reads it. Exactly one of them is present. */
+    private record Shape(String center, Float radius, String area) {
+    }
+
+    private final JdbcClient jdbc;
+    private final EntityAccess access;
+    private final Audit audit;
+    private final JsonMapper json;
+
+    GeofenceService(JdbcClient jdbc, EntityAccess access, Audit audit, JsonMapper json) {
+        this.jdbc = jdbc;
+        this.access = access;
+        this.audit = audit;
+        this.json = json;
+    }
+
+    /** Every geofence, but only the links to entities the member can see. */
+    @Transactional(readOnly = true)
+    public List<GeofenceView> all() {
+        return jdbc.sql("""
+                        SELECT id, name, active, radius_meters, ST_Y(center::geometry) AS latitude, ST_X(center::geometry) AS longitude,
+                               ST_AsGeoJSON(area, 9) AS area,
+                               ARRAY(SELECT entity_id FROM geofence_entity WHERE geofence_id = id AND entity_id = ANY(?)) AS entity_ids
+                        FROM geofence ORDER BY name, id
+                        """)
+                .param(access.visible().toArray(UUID[]::new))
+                .query((row, number) -> {
+                    var area = row.getString("area");
+                    return new GeofenceView(row.getObject("id", UUID.class), row.getString("name"),
+                            area != null ? null : new GeofenceDetails.Circle(
+                                    new GeofenceDetails.Point(row.getDouble("latitude"), row.getDouble("longitude")),
+                                    row.getFloat("radius_meters")),
+                            area == null ? null : points(area), row.getBoolean("active"),
+                            Set.of((UUID[]) row.getArray("entity_ids").getArray()));
+                }).list();
+    }
+
+    public UUID create(GeofenceDetails details) {
+        var id = UUID.randomUUID();
+        var shape = shapeOf(details);
+        jdbc.sql("""
+                        INSERT INTO geofence (id, organization_id, name, active, center, radius_meters, area)
+                        VALUES (:id, :organization, :name, :active, ST_GeomFromGeoJSON(CAST(:center AS text))::geography, :radius,
+                                ST_GeomFromGeoJSON(CAST(:area AS text))::geography)
+                        """)
+                .param("id", id).param("organization", Tenant.id()).param("name", details.name().strip()).param("active", details.active())
+                .param("center", shape.center()).param("radius", shape.radius()).param("area", shape.area()).update();
+        link(id, details.entityIds());
+        record("GEOFENCE_CREATED", id);
+        return id;
+    }
+
+    public void update(UUID id, GeofenceDetails details) {
+        lock(id);
+        var shape = shapeOf(details);
+        // Where an entity stood relative to the old shape, or before a pause, says nothing about a crossing now.
+        jdbc.sql("""
+                        UPDATE geofence_entity SET inside = NULL, pending_since = NULL
+                        WHERE geofence_id = :id AND NOT EXISTS (
+                            SELECT 1 FROM geofence g WHERE g.id = :id AND g.active = :active
+                                AND g.radius_meters IS NOT DISTINCT FROM CAST(:radius AS real)
+                                AND ST_AsBinary(g.center) IS NOT DISTINCT FROM ST_AsBinary(ST_GeomFromGeoJSON(CAST(:center AS text)))
+                                AND ST_AsBinary(g.area) IS NOT DISTINCT FROM ST_AsBinary(ST_GeomFromGeoJSON(CAST(:area AS text))))
+                        """)
+                .param("id", id).param("active", details.active())
+                .param("center", shape.center()).param("radius", shape.radius()).param("area", shape.area()).update();
+        jdbc.sql("""
+                        UPDATE geofence SET name = :name, active = :active, radius_meters = :radius,
+                            center = ST_GeomFromGeoJSON(CAST(:center AS text))::geography,
+                            area = ST_GeomFromGeoJSON(CAST(:area AS text))::geography
+                        WHERE id = :id
+                        """)
+                .param("id", id).param("name", details.name().strip()).param("active", details.active())
+                .param("center", shape.center()).param("radius", shape.radius()).param("area", shape.area()).update();
+        link(id, details.entityIds());
+        record("GEOFENCE_UPDATED", id);
+    }
+
+    public void delete(UUID id) {
+        lock(id);
+        jdbc.sql("DELETE FROM geofence WHERE id = ?").param(id).update();
+        record("GEOFENCE_DELETED", id);
+    }
+
+    /** Takes the same locks in the same order as {@link CrossingDetector}, so that the two never wait for each other. */
+    private void lock(UUID id) {
+        jdbc.sql("SELECT entity_id FROM geofence_entity WHERE geofence_id = ? ORDER BY entity_id FOR UPDATE").param(id)
+                .query(UUID.class).list();
+        if (jdbc.sql("SELECT id FROM geofence WHERE id = ? FOR UPDATE").param(id).query(UUID.class).optional().isEmpty()) {
+            throw new NotFoundException(id);
+        }
+    }
+
+    /** Leaves links to entities the member cannot see as they are. */
+    private void link(UUID id, Set<UUID> entityIds) {
+        entityIds.forEach(access::requireVisible);
+        var unlinked = new HashSet<>(access.visible());
+        unlinked.removeAll(entityIds);
+        jdbc.sql("DELETE FROM geofence_entity WHERE geofence_id = ? AND entity_id = ANY(?)")
+                .params(id, unlinked.toArray(UUID[]::new)).update();
+        jdbc.sql("""
+                        INSERT INTO geofence_entity (organization_id, geofence_id, entity_id)
+                        SELECT ?, ?, unnest(CAST(? AS uuid[])) ON CONFLICT DO NOTHING
+                        """)
+                .params(Tenant.id(), id, entityIds.toArray(UUID[]::new)).update();
+    }
+
+    private Shape shapeOf(GeofenceDetails details) {
+        if (details.circle() != null) {
+            return new Shape(json.writeValueAsString(Map.of("type", "Point", "coordinates",
+                    coordinates(details.circle().center()))), details.circle().radiusMeters(), null);
+        }
+        var ring = new ArrayList<>(details.polygon().stream().map(GeofenceService::coordinates).toList());
+        ring.add(ring.getFirst());
+        var area = json.writeValueAsString(Map.of("type", "Polygon", "coordinates", List.of(ring)));
+        if (!jdbc.sql("SELECT ST_IsValid(g) AND ST_Area(g) > 0 FROM ST_GeomFromGeoJSON(?) g").param(area).query(Boolean.class).single()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The sides of the polygon must not cross each other");
+        }
+        return new Shape(null, null, area);
+    }
+
+    private static List<Double> coordinates(GeofenceDetails.Point point) {
+        return List.of(point.longitude(), point.latitude());
+    }
+
+    private List<GeofenceDetails.Point> points(String area) {
+        var ring = json.readTree(area).get("coordinates").get(0);
+        return Stream.iterate(0, i -> i + 1).limit(ring.size() - 1)
+                .map(i -> new GeofenceDetails.Point(ring.get(i).get(1).asDouble(), ring.get(i).get(0).asDouble())).toList();
+    }
+
+    private void record(String action, UUID id) {
+        audit.record(Tenant.id(), CurrentMember.get().userId(), action, id);
+    }
+}

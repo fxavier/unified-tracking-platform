@@ -35,6 +35,9 @@ export const actions: Record<string, string> = {
   TRIPS_VIEWED: 'Viagens consultadas',
   HISTORY_EXPORTED: 'Histórico exportado',
   TRIPS_EXPORTED: 'Viagens exportadas',
+  GEOFENCE_CREATED: 'Geocerca criada',
+  GEOFENCE_UPDATED: 'Geocerca alterada',
+  GEOFENCE_DELETED: 'Geocerca eliminada',
   NOT_FOUND: 'Pedido de um registo inexistente',
 }
 

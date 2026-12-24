@@ -181,6 +181,26 @@ abstract class HttpTest {
                 + (purpose == null ? "" : "&purpose=" + purpose));
     }
 
+    /** A circle of 1 km around latitude -25.9, longitude 32.6. */
+    static Map<String, Object> geofenceBody(String name, Tracked linked) {
+        return new HashMap<>(Map.of("name", name, "circle", Map.of("center", point(-25.9, 32.6), "radiusMeters", 1000),
+                "active", true, "entityIds", linked == null ? List.of() : List.of(linked.entityId())));
+    }
+
+    static Map<String, Double> point(double latitude, double longitude) {
+        return Map.of("latitude", latitude, "longitude", longitude);
+    }
+
+    String geofence(Session session, String name, Tracked linked) {
+        return read(post(session, "/geofences", geofenceBody(name, linked)).expectStatus().isCreated(), "$.id");
+    }
+
+    /** Newest first, as "EXITED 2026-12-24T10:00:00Z". */
+    List<String> crossings(Session session) {
+        List<Map<String, String>> items = read(get(session, "/crossings").expectStatus().isOk(), "$.items");
+        return items.stream().map(crossing -> crossing.get("transition") + " " + crossing.get("occurredAt")).toList();
+    }
+
     /** Runs one scheduled method now, instead of waiting for it. */
     void runJob(String classAndMethod) {
         scheduler.getScheduledTasks().stream().map(ScheduledTask::getTask)
