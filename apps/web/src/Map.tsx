@@ -1,24 +1,29 @@
-import { type Map as MapLibre, Map as MapLibreMap, NavigationControl, setWorkerUrl, type StyleSpecification } from 'maplibre-gl'
+import { layers, namedFlavor } from '@protomaps/basemaps'
+import { addProtocol, type Map as MapLibre, Map as MapLibreMap, NavigationControl, setWorkerUrl, type StyleSpecification } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import { Protocol } from 'pmtiles'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 // The library looks for its worker beside its own file, which no longer exists once bundled.
 setWorkerUrl(workerUrl)
 
-// For development only: OpenStreetMap's servers do not allow heavy use, and they would see what customers look at.
-// Set VITE_MAP_STYLE to the self-hosted style (TASK-077, ADR-016) before going live.
-const developmentStyle: StyleSpecification = {
+addProtocol('pmtiles', new Protocol().tile)
+
+// Everything comes from UTP's own address, so that nobody else learns what customers look at (ADR-016). The web server's
+// security policy enforces it. The map file itself is made by infrastructure/map/extract.sh.
+const mapStyle: StyleSpecification = {
   version: 8,
+  glyphs: `${location.origin}/map-assets/fonts/{fontstack}/{range}.pbf`,
+  sprite: `${location.origin}/map-assets/sprites/light`,
   sources: {
-    osm: {
-      type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    protomaps: {
+      type: 'vector',
+      url: `pmtiles://${location.origin}/map/mozambique.pmtiles`,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://protomaps.com">Protomaps</a>',
     },
   },
-  layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
+  layers: layers('protomaps', namedFlavor('light'), { lang: 'pt' }),
 }
 
 const MAPUTO: [number, number] = [32.58, -25.95]
@@ -31,7 +36,7 @@ export function MapView({ label, children }: { label: string; children: (map: Ma
   useEffect(() => {
     const created = new MapLibreMap({
       container: container.current!,
-      style: import.meta.env.VITE_MAP_STYLE ?? developmentStyle,
+      style: mapStyle,
       center: MAPUTO,
       zoom: 6,
     })

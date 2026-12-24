@@ -11,8 +11,27 @@
 	handle @backend {
 		reverse_proxy backend:8080
 	}
+	# The map of Mozambique. A missing file must be a 404, not the web app.
+	handle_path /map/* {
+		root * /map
+		header Cache-Control "public, max-age=86400"
+		file_server
+	}
+	@files path /assets/* /map-assets/*
+	handle @files {
+		root * /srv
+		encode
+		header Cache-Control "public, max-age=31536000"
+		file_server
+	}
 	handle {
 		root * /srv
+		encode
+		# Nothing may be loaded from or sent to anyone else, the map included (ADR-016). MapLibre styles its controls in line.
+		header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+		header X-Content-Type-Options nosniff
+		header Referrer-Policy same-origin
+		header Cache-Control no-cache
 		try_files {path} /index.html
 		file_server
 	}

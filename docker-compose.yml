@@ -82,6 +82,9 @@ services:
 
   web:
     build: apps/web
+    volumes:
+      # Made once by infrastructure/map/extract.sh. Without it the map has no background; everything else works.
+      - ./infrastructure/map:/map:ro
     ports: ["127.0.0.1:8080:80"]
     depends_on:
       backend: { condition: service_healthy }
