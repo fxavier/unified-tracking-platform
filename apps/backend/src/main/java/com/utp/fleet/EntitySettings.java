@@ -7,9 +7,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 /** What members have set for each vehicle or asset, and since when its present tracker is on it. */
 @Component
@@ -42,6 +44,20 @@ public class EntitySettings {
                     return new Tracked(row.getObject("entity_id", UUID.class),
                             minutes == null ? null : Duration.ofMinutes(minutes), row.getTimestamp("tracked_since").toInstant());
                 }).list();
+    }
+
+    /** Finds by exact name or plate, for someone who may not look through the list. */
+    public UUID find(String nameOrPlate) {
+        var found = jdbc.sql("""
+                        SELECT e.id FROM tracked_entity e LEFT JOIN vehicle_details v ON v.entity_id = e.id
+                        WHERE lower(:text) IN (lower(e.name), lower(v.plate))
+                        """)
+                .param("text", nameOrPlate.strip()).query(UUID.class).list();
+        if (found.size() != 1) {
+            throw found.isEmpty() ? new ResponseStatusException(HttpStatus.NOT_FOUND, "No vehicle or asset has this name or plate")
+                    : new ResponseStatusException(HttpStatus.CONFLICT, "Several have this name. Use the plate");
+        }
+        return found.getFirst();
     }
 
     public String name(UUID entityId) {

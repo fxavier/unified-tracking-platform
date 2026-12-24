@@ -4,14 +4,17 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 /** What other modules need to know about organizations. */
 @Component
@@ -56,6 +59,33 @@ public class Organizations {
                         ? Optional.of(new Recipient(row.getObject("user_id", UUID.class), row.getBoolean("all_entities")))
                         : Optional.<Recipient>empty())
                 .list().stream().flatMap(Optional::stream).toList();
+    }
+
+    public Suspensions suspensions() {
+        return new Suspensions(jdbc.sql("""
+                        SELECT lower(period) AS start, upper(period) AS "end" FROM organization, unnest(past_suspensions) AS period WHERE id = :id
+                        UNION ALL
+                        SELECT suspended_at, NULL FROM organization WHERE id = :id AND suspended_at IS NOT NULL
+                        """)
+                .param("id", Tenant.id()).query(Suspensions.Period.class).list());
+    }
+
+    /**
+     * For what UTP's own staff do in place of an organization's administrators, which they may only while these have no
+     * access themselves.
+     */
+    @Transactional(propagation = Propagation.NEVER)
+    public <T> T callInSuspended(UUID organizationId, Supplier<T> work) {
+        return Tenant.callAs(organizationId, () -> {
+            if (!transaction.execute(status -> suspensions()).active()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Only for a suspended organization");
+            }
+            return work.get();
+        });
+    }
+
+    public List<UUID> administrators() {
+        return jdbc.sql("SELECT user_id FROM member WHERE role = 'ADMIN'").query(UUID.class).list();
     }
 
     /** The time zone of the current organization. */

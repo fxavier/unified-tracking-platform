@@ -14,10 +14,13 @@ type AuditEvent = {
   to: string | null
   purpose: string | null
   occurredAt: string
+  staffName: string | null
 }
 
 export const actions: Record<string, string> = {
   ORGANIZATION_CREATED: 'Organização criada',
+  ORGANIZATION_SUSPENDED: 'Organização suspensa',
+  ORGANIZATION_REACTIVATED: 'Organização reativada',
   ORGANIZATION_UPDATED: 'Organização alterada',
   ORGANIZATION_ACCESS_REFUSED: 'Acesso a outra organização recusado',
   ENTITY_CREATED: 'Veículo ou ativo criado',
@@ -65,7 +68,7 @@ export function AuditPage() {
             <tr key={event.id}>
               <td>{formatTime(event.occurredAt, timeZone)}</td>
               <td>{actions[event.action] ?? event.action}</td>
-              <td>{event.actorId && (names.get(event.actorId) ?? event.actorId)}</td>
+              <td>{event.staffName ? `${event.staffName} (UTP)` : event.actorId && (names.get(event.actorId) ?? event.actorId)}</td>
               <td>{event.entityId && (names.get(event.entityId) ?? event.entityId)}</td>
               <td>{event.from && event.to && `${formatTime(event.from, timeZone)} a ${formatTime(event.to, timeZone)}`}</td>
               <td>{event.purpose && purposes[event.purpose]}</td>

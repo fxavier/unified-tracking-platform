@@ -35,8 +35,8 @@ class ExportService implements EntityDataHolder {
     record File(String name, byte[] content) {
     }
 
-    private static final Duration LINK_LASTS = Duration.ofMinutes(15);
-    private static final Duration FILE_LASTS = Duration.ofHours(24);
+    static final Duration LINK_LASTS = Duration.ofMinutes(15);
+    static final Duration FILE_LASTS = Duration.ofHours(24);
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final JdbcClient jdbc;
@@ -50,25 +50,25 @@ class ExportService implements EntityDataHolder {
     }
 
     @Transactional
-    public Link save(UUID entityId, Instant from, Instant to, String name, String csv) {
+    public Link save(UUID entityId, Instant from, Instant to, String name, String csv, Duration linkLasts) {
         var now = clock.instant();
         var bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         var token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         jdbc.sql("""
-                        INSERT INTO export_file (id, organization_id, entity_id, period, name, content, link_hash, created_at)
-                        VALUES (?, ?, ?, tstzrange(?, ?), ?, ?, ?, ?)
+                        INSERT INTO export_file (id, organization_id, entity_id, period, name, content, link_hash, created_at, link_expires_at)
+                        VALUES (?, ?, ?, tstzrange(?, ?), ?, ?, ?, ?, ?)
                         """)
                 .params(UUID.randomUUID(), Tenant.id(), entityId, Timestamp.from(from), Timestamp.from(to), name,
-                        csv.getBytes(StandardCharsets.UTF_8), hash(token), Timestamp.from(now))
+                        csv.getBytes(StandardCharsets.UTF_8), hash(token), Timestamp.from(now), Timestamp.from(now.plus(linkLasts)))
                 .update();
-        return new Link("/downloads/" + Tenant.id() + "/" + token, now.plus(LINK_LASTS));
+        return new Link("/downloads/" + Tenant.id() + "/" + token, now.plus(linkLasts));
     }
 
     @Transactional(readOnly = true)
     public Optional<File> open(String token) {
-        return jdbc.sql("SELECT name, content FROM export_file WHERE link_hash = ? AND created_at > ?")
-                .params(hash(token), Timestamp.from(clock.instant().minus(LINK_LASTS)))
+        return jdbc.sql("SELECT name, content FROM export_file WHERE link_hash = ? AND link_expires_at > ?")
+                .params(hash(token), Timestamp.from(clock.instant()))
                 .query((row, number) -> new File(row.getString("name"), row.getBytes("content"))).optional();
     }
 

@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 class AuditController {
 
     record AuditEventView(UUID id, UUID actorId, String action, UUID entityId, Instant from, Instant to, String purpose,
-            Instant occurredAt) {
+            Instant occurredAt, String staffName) {
     }
 
     private final JdbcClient jdbc;
@@ -29,7 +29,7 @@ class AuditController {
     @Transactional(readOnly = true)
     public Page<AuditEventView> events(@RequestParam(required = false) UUID cursor) {
         var rows = jdbc.sql("""
-                        SELECT id, actor_id, action, entity_id, lower(period) AS "from", upper(period) AS "to", purpose, occurred_at
+                        SELECT id, actor_id, action, entity_id, lower(period) AS "from", upper(period) AS "to", purpose, occurred_at, staff_name
                         FROM audit_event
                         WHERE CAST(:cursor AS uuid) IS NULL
                            OR (occurred_at, id) < (SELECT occurred_at, id FROM audit_event WHERE id = :cursor)

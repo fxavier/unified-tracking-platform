@@ -56,6 +56,14 @@ class AlertListeners {
             if (erasures.ofEntity(event.entityId()).test(event.startedAt())) {
                 return;
             }
+            if (organizations.suspensions().silence(event.startedAt())) {
+                // An alert from before the suspension still ends.
+                if (event.endedAt() != null) {
+                    jdbc.sql("UPDATE alert SET ended_at = ? WHERE id = ? AND ended_at IS NULL")
+                            .params(Timestamp.from(event.endedAt()), event.conditionId()).update();
+                }
+                return;
+            }
             // The end may be handled before a start that failed at first, so either can create the alert.
             jdbc.sql("""
                                 INSERT INTO alert (id, organization_id, entity_id, type, occurred_at, ended_at, created_at, email_due_at)
@@ -71,7 +79,7 @@ class AlertListeners {
     }
 
     private boolean raisesAlert(Crossings.Crossing crossing) {
-        return crossing.alertWanted() && (crossing.activeHours() == null
+        return crossing.alertWanted() && !organizations.suspensions().silence(crossing.occurredAt()) && (crossing.activeHours() == null
                 || crossing.activeHours().contain(crossing.occurredAt().atZone(organizations.timeZone()).toLocalDateTime()));
     }
 

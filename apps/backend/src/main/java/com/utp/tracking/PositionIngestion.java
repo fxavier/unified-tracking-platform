@@ -14,6 +14,7 @@ import java.util.stream.Collectors;
 
 import com.utp.audit.Erasures;
 import com.utp.fleet.SourceDirectory;
+import com.utp.organization.Organizations;
 import com.utp.organization.Tenant;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -34,6 +35,7 @@ public class PositionIngestion {
     private final ConditionMonitor conditions;
     private final TrackingLocks locks;
     private final Erasures erasures;
+    private final Organizations organizations;
     private final JdbcClient jdbc;
     private final TransactionTemplate transaction;
     private final JsonMapper json;
@@ -41,10 +43,11 @@ public class PositionIngestion {
     private final Counter unknown;
 
     PositionIngestion(SourceDirectory sources, List<PositionBatchProcessor> processors, ConditionMonitor conditions,
-            TrackingLocks locks, Erasures erasures, JdbcClient jdbc, TransactionTemplate transaction, JsonMapper json,
+            TrackingLocks locks, Erasures erasures, Organizations organizations, JdbcClient jdbc, TransactionTemplate transaction, JsonMapper json,
             Clock clock, MeterRegistry metrics) {
         this.locks = locks;
         this.erasures = erasures;
+        this.organizations = organizations;
         this.sources = sources;
         this.processors = processors;
         this.conditions = conditions;
@@ -77,11 +80,12 @@ public class PositionIngestion {
         var now = clock.instant();
         locks.source(externalId);
         var erased = erasures.ofSource(externalId);
+        var suspensions = organizations.suspensions();
         // Sorted by entity, so that two transactions always take the locks below in the same order.
         var byEntity = new TreeMap<UUID, List<IncomingPosition>>();
         for (var position : batch) {
             // Before anything is stored, the quarantine included.
-            if (erased.test(position.recordedAt())) {
+            if (erased.test(position.recordedAt()) || suspensions.discard(position.recordedAt(), now)) {
                 continue;
             }
             var problem = problemWith(position, now);

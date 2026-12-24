@@ -32,10 +32,16 @@ public class HistoryRequests {
     @Transactional
     public void authorize(String action, UUID entityId, Instant from, Instant to, Purpose purpose, Duration longest) {
         access.requireVisible(entityId);
+        record(CurrentMember.get().userId(), action, entityId, from, to, purpose, longest);
+    }
+
+    /** For someone whose right to the entity the caller has checked. */
+    @Transactional
+    public void record(UUID actor, String action, UUID entityId, Instant from, Instant to, Purpose purpose, Duration longest) {
         if (!from.isBefore(to) || Duration.between(from, to).compareTo(longest) > 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "The period must end after it starts and cover at most " + longest.toDays() + " days");
         }
-        audit.recordView(Tenant.id(), CurrentMember.get().userId(), action, entityId, from, to, purpose);
+        audit.recordView(Tenant.id(), actor, action, entityId, from, to, purpose);
     }
 }

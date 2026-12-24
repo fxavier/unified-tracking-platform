@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useApi } from '../api'
-import { Button, Card, ErrorMessage, formValues, Input, Table } from '../ui'
+import { useState } from 'react'
+import { ApiError, fromLocalInput, useApi } from '../api'
+import { Button, Card, ErrorMessage, formValues, Input, Problem, Select, Table } from '../ui'
 
-type PlatformOrganization = { id: string; name: string; status: string }
+type PlatformOrganization = { id: string; name: string; timeZone: string; status: 'ACTIVE' | 'SUSPENDED' }
 
 export function PlatformPage() {
   const api = useApi()
@@ -10,6 +11,11 @@ export function PlatformPage() {
   const organizations = useQuery({
     queryKey: ['platform', 'organizations'],
     queryFn: () => api<PlatformOrganization[]>('/platform/organizations'),
+  })
+  const suspend = useMutation({
+    mutationFn: ({ id, status }: PlatformOrganization) =>
+      api(`/platform/organizations/${id}/suspension`, { method: status === 'ACTIVE' ? 'POST' : 'DELETE' }),
+    onSuccess: () => queries.invalidateQueries({ queryKey: ['platform'] }),
   })
   const create = useMutation({
     mutationFn: ({ name, ...administrator }: Record<string, string>) =>
@@ -19,16 +25,30 @@ export function PlatformPage() {
   return (
     <>
       <Card title="Organizações">
-        <Table headers={['Nome', 'Estado']}>
-          {organizations.data?.map(({ id, name, status }) => (
-            <tr key={id}>
-              <td>{name}</td>
-              <td>{status === 'ACTIVE' ? 'Ativa' : 'Suspensa'}</td>
+        <Table headers={['Nome', 'Estado', '']}>
+          {organizations.data?.map((organization) => (
+            <tr key={organization.id}>
+              <td>{organization.name}</td>
+              <td>{organization.status === 'ACTIVE' ? 'Ativa' : 'Suspensa'}</td>
+              <td>
+                <Button
+                  secondary
+                  disabled={suspend.isPending}
+                  onClick={() =>
+                    (organization.status === 'SUSPENDED' ||
+                      confirm(`Suspender ${organization.name} por falta de pagamento? Os membros perdem já o acesso.`)) &&
+                    suspend.mutate(organization)
+                  }
+                >
+                  {organization.status === 'ACTIVE' ? 'Suspender' : 'Reativar'}
+                </Button>
+              </td>
             </tr>
           ))}
         </Table>
-        <ErrorMessage error={organizations.error} />
+        <ErrorMessage error={organizations.error ?? suspend.error} />
       </Card>
+      <PrivacyRequest suspended={organizations.data?.filter(({ status }) => status === 'SUSPENDED') ?? []} />
       <Card title="Nova organização">
         <form
           className="max-w-md space-y-3"
@@ -50,5 +70,63 @@ export function PlatformPage() {
         </form>
       </Card>
     </>
+  )
+}
+
+function PrivacyRequest({ suspended }: { suspended: PlatformOrganization[] }) {
+  const api = useApi()
+  const [problem, setProblem] = useState('')
+  const request = useMutation({
+    mutationFn: ({ organizationId, kind, ...body }: Record<string, string | null>) =>
+      kind === 'ERASURE'
+        ? api(`/platform/organizations/${organizationId}/erasures`, { method: 'POST', body })
+        : api(`/platform/organizations/${organizationId}/exports`, { method: 'POST', body: { ...body, kind } }),
+  })
+  if (suspended.length === 0) return null
+  return (
+    <Card title="Pedido de privacidade de uma organização suspensa">
+      <p className="mb-3 text-sm">O conteúdo não lhe é mostrado. Uma exportação é enviada por email aos administradores da organização.</p>
+      <form
+        className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = event.currentTarget
+          const { from, to, ...values } = formValues(form) as { from: string; to: string; kind: string; entity: string; organizationId: string }
+          const erasure = values.kind === 'ERASURE'
+          const timeZone = suspended.find(({ id }) => id === values.organizationId)!.timeZone
+          const wrong = !erasure && !(from && to) ? 'Uma exportação precisa de início e fim.' : ''
+          setProblem(wrong)
+          if (!wrong && (!erasure || confirm(`Apagar para sempre os dados de ${values.entity} neste período?`))) {
+            request.mutate({ ...values, from: from ? fromLocalInput(from, timeZone) : null, to: to ? fromLocalInput(to, timeZone) : null }, { onSuccess: () => form.reset() })
+          }
+        }}
+      >
+        <Select label="Organização" name="organizationId" required>
+          {suspended.map(({ id, name }) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </Select>
+        <Input label="Nome ou matrícula exata" name="entity" required maxLength={120} />
+        <Select label="Pedido" name="kind">
+          <option value="TRIPS">Exportar viagens (até 31 dias)</option>
+          <option value="HISTORY">Exportar posições (até 7 dias)</option>
+          <option value="ERASURE">Apagar (sem datas: tudo)</option>
+        </Select>
+        <Input label="De" name="from" type="datetime-local" />
+        <Input label="Até" name="to" type="datetime-local" />
+        <Button type="submit" disabled={request.isPending}>
+          Executar
+        </Button>
+      </form>
+      {problem && <Problem>{problem}</Problem>}
+      {request.isSuccess && <p role="status">Pedido executado.</p>}
+      {request.error instanceof ApiError && request.error.status === 404 ? (
+        <Problem>Nenhum veículo ou ativo tem este nome ou matrícula.</Problem>
+      ) : (
+        <ErrorMessage error={request.error} />
+      )}
+    </Card>
   )
 }

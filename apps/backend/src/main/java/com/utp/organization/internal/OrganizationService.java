@@ -1,5 +1,6 @@
 package com.utp.organization.internal;
 
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.List;
@@ -11,8 +12,11 @@ import com.utp.organization.CurrentMember;
 import com.utp.organization.IdentityProvider;
 import com.utp.organization.Role;
 import com.utp.organization.Tenant;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class OrganizationService {
@@ -25,10 +29,12 @@ class OrganizationService {
     private final IdentityProvider identities;
     private final Audit audit;
     private final TransactionTemplate transaction;
+    private final JdbcClient jdbc;
     private final Clock clock;
 
     OrganizationService(OrganizationRepository organizations, MemberRepository members, IdentityProvider identities,
-            Audit audit, TransactionTemplate transaction, Clock clock) {
+            Audit audit, TransactionTemplate transaction, JdbcClient jdbc, Clock clock) {
+        this.jdbc = jdbc;
         this.organizations = organizations;
         this.members = members;
         this.identities = identities;
@@ -71,6 +77,30 @@ class OrganizationService {
             audit.record(Tenant.id(), CurrentMember.get().userId(), "ORGANIZATION_UPDATED");
             return organization.toView();
         });
+    }
+
+    void suspend(UUID actor, UUID id) {
+        change(actor, id, "ORGANIZATION_SUSPENDED", "UPDATE organization SET suspended_at = :now WHERE id = :id AND suspended_at IS NULL");
+    }
+
+    void reactivate(UUID actor, UUID id) {
+        change(actor, id, "ORGANIZATION_REACTIVATED", """
+                UPDATE organization SET suspended_at = NULL,
+                    past_suspensions = past_suspensions + tstzmultirange(tstzrange(suspended_at, greatest(suspended_at, :now)))
+                WHERE id = :id AND suspended_at IS NOT NULL
+                """);
+    }
+
+    private void change(UUID actor, UUID id, String action, String statement) {
+        Tenant.runAs(id, () -> transaction.executeWithoutResult(status -> {
+            if (!organizations.existsById(id)) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            }
+            // Doing it twice changes nothing.
+            if (jdbc.sql(statement).param("id", id).param("now", Timestamp.from(clock.instant())).update() == 1) {
+                audit.record(id, actor, action);
+            }
+        }));
     }
 
     Optional<Membership> membership(UUID organizationId, UUID userId) {

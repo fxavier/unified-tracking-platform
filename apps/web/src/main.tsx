@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { InMemoryWebStorage, WebStorageStateStore } from 'oidc-client-ts'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -8,6 +8,12 @@ import { ApiError } from './api'
 import './index.css'
 
 const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    // What the person may do has changed, for example because the organization was suspended.
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 403) void queryClient.invalidateQueries({ queryKey: ['me'] })
+    },
+  }),
   defaultOptions: { queries: { retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2 } },
 })
 

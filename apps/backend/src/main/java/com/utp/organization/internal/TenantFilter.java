@@ -57,6 +57,10 @@ class TenantFilter extends OncePerRequestFilter {
             organizationId = selectedOrganization(request, jwt, userId);
             membership = organizations.membership(organizationId, userId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization"));
+            if (membership.organization().status().equals("SUSPENDED")) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "This organization is suspended because of a missing payment. Contact UTP to restore access.");
+            }
         } catch (ResponseStatusException e) {
             errors.resolveException(request, response, null, e);
             return;

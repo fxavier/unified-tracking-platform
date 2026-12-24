@@ -70,11 +70,12 @@ class AlertEmails {
     }
 
     private List<Due> due() {
-        return transaction.execute(status -> jdbc.sql("""
+        return transaction.execute(status -> organizations.suspensions().active() ? List.of() : jdbc.sql("""
                         SELECT id, entity_id, type, geofence_id, occurred_at FROM alert
-                        WHERE email_due_at <= ? ORDER BY email_due_at LIMIT 100
+                        WHERE email_due_at <= ? AND created_at > ? ORDER BY email_due_at LIMIT 100
                         """)
-                .param(Timestamp.from(clock.instant())).query(Due.class).list());
+                // Alerts also grow too old while nobody tries, as during a suspension.
+                .params(Timestamp.from(clock.instant()), Timestamp.from(clock.instant().minus(GIVE_UP_AFTER))).query(Due.class).list());
     }
 
     private void send(Due alert) {

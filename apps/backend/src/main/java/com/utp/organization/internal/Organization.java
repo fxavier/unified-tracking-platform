@@ -4,23 +4,21 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.UUID;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 
 @Entity
 class Organization {
-
-    enum Status { ACTIVE, SUSPENDED }
 
     @Id
     private UUID id;
     private String name;
     private String timeZone;
     private int retentionDays = 90;
-    @Enumerated(EnumType.STRING)
-    private Status status = Status.ACTIVE;
+    // Written only by the statements that suspend and reactivate, so that saving a new name cannot undo them.
+    @Column(insertable = false, updatable = false)
+    private Instant suspendedAt;
     private Instant createdAt;
 
     protected Organization() {
@@ -50,6 +48,6 @@ class Organization {
     }
 
     OrganizationView toView() {
-        return new OrganizationView(id, name, timeZone, retentionDays, status.name());
+        return new OrganizationView(id, name, timeZone, retentionDays, suspendedAt == null ? "ACTIVE" : "SUSPENDED");
     }
 }

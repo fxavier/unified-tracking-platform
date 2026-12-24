@@ -4,6 +4,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -119,14 +120,20 @@ class ConditionMonitor implements PositionBatchProcessor {
     @Scheduled(initialDelayString = "${utp.jobs.initial-delay:PT1M}", fixedDelayString = "PT1M")
     void checkForSilence() {
         organizations.forEach(() -> {
+            var suspensions = organizations.suspensions();
+            if (suspensions.active()) {
+                return;
+            }
             var now = clock.instant();
+            // Recording may have stopped during a suspension, so silence counts only from its end.
+            var reactivatedAt = suspensions.lastEnd().orElse(Instant.EPOCH);
             var tracked = settings.tracked(now).stream()
                     .collect(Collectors.toMap(EntitySettings.Tracked::entityId, Function.identity(), (a, b) -> a, TreeMap::new));
             tracked.forEach((entityId, entity) -> {
-                if (silentSince(entity, now).isPresent()) {
+                if (silentSince(entity, reactivatedAt, now).isPresent()) {
                     locks.entity(entityId);
                     // Asked again, because a position may have arrived just before the lock.
-                    silentSince(entity, now).ifPresent(since -> start(entityId, Type.OFFLINE, since));
+                    silentSince(entity, reactivatedAt, now).ifPresent(since -> start(entityId, Type.OFFLINE, since));
                 }
             });
             // Without a tracker there is nothing left to wait for.
@@ -136,11 +143,11 @@ class ConditionMonitor implements PositionBatchProcessor {
     }
 
     /** @return when the entity became offline, if it is; empty as well while it has never reported */
-    private Optional<Instant> silentSince(EntitySettings.Tracked entity, Instant now) {
+    private Optional<Instant> silentSince(EntitySettings.Tracked entity, Instant reactivatedAt, Instant now) {
         return jdbc.sql("SELECT entity_id, last_received_at, ignition FROM latest_position WHERE entity_id = ?")
                 .param(entity.entityId()).query(Heard.class).optional()
                 .map(heard -> {
-                    var from = heard.lastReceivedAt().isAfter(entity.trackedSince()) ? heard.lastReceivedAt() : entity.trackedSince();
+                    var from = Collections.max(List.of(heard.lastReceivedAt(), entity.trackedSince(), reactivatedAt));
                     var allowed = entity.offlineAfter() != null ? entity.offlineAfter()
                             : Boolean.TRUE.equals(heard.ignition()) ? OFFLINE_WITH_IGNITION : OFFLINE_OTHERWISE;
                     return from.plus(allowed);

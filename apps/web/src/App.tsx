@@ -73,7 +73,8 @@ function SignedIn() {
 
   const { organizations, platformAdministrator } = me.data
   const organization = organizations.find(({ id }) => id === selected) ?? organizations[0] ?? null
-  const available = pages.filter(({ permission }) => organization?.permissions.includes(permission))
+  const suspended = organization?.status === 'SUSPENDED'
+  const available = pages.filter(({ permission }) => !suspended && organization?.permissions.includes(permission))
   const platform: Entry = { path: '#/platform', label: 'Plataforma', permission: '', page: <PlatformPage /> }
   if (platformAdministrator) available.push(platform)
   const current = available.find(({ path }) => path === hash.split('?')[0]) ?? available[0]
@@ -111,7 +112,15 @@ function SignedIn() {
         </header>
         {/* The key discards every page's state when the organization changes. */}
         <main key={organization?.id} className="mx-auto max-w-6xl space-y-4 p-4">
-          <PurposeContext value={purpose}>{current?.page ?? <p>Não pertence a nenhuma organização. Contacte o administrador.</p>}</PurposeContext>
+          {suspended && (
+            <p role="alert" className="rounded border border-amber-600 bg-amber-50 p-4">
+              O acesso a {organization.name} está suspenso por falta de pagamento. Contacte o UTP para o recuperar. As posições continuam a ser
+              registadas durante os primeiros 30 dias de suspensão.
+            </p>
+          )}
+          <PurposeContext value={purpose}>
+            {current?.page ?? (!suspended && <p>Não pertence a nenhuma organização. Contacte o administrador.</p>)}
+          </PurposeContext>
         </main>
       </div>
     </OrganizationContext>
