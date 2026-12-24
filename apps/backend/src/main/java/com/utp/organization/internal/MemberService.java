@@ -15,6 +15,7 @@ import com.utp.organization.internal.MemberController.MemberChanges;
 import com.utp.organization.internal.MemberController.MemberView;
 import com.utp.organization.internal.MemberController.NewMember;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -27,8 +28,11 @@ class MemberService {
     private final IdentityProvider identities;
     private final Audit audit;
     private final TransactionTemplate transaction;
+    private final JdbcClient jdbc;
 
-    MemberService(MemberRepository members, IdentityProvider identities, Audit audit, TransactionTemplate transaction) {
+    MemberService(MemberRepository members, IdentityProvider identities, Audit audit, TransactionTemplate transaction,
+            JdbcClient jdbc) {
+        this.jdbc = jdbc;
         this.members = members;
         this.identities = identities;
         this.audit = audit;
@@ -70,9 +74,7 @@ class MemberService {
             identities.requireSecondFactor(userId);
         }
         transaction.executeWithoutResult(status -> {
-            // Locks the administrators before the member is read, so that changes run one after another and two at
-            // once cannot combine into what neither asked for.
-            members.findByRole(Role.ADMIN);
+            lockOrganization();
             var member = find(userId);
             if (changes.role() != null && changes.role() != Role.ADMIN) {
                 requireAnotherAdministrator(member);
@@ -98,6 +100,7 @@ class MemberService {
 
     void remove(UUID userId) {
         transaction.executeWithoutResult(status -> {
+            lockOrganization();
             var member = find(userId);
             requireAnotherAdministrator(member);
             members.delete(member);
@@ -107,13 +110,21 @@ class MemberService {
         identities.removeFromOrganization(Tenant.id(), userId);
     }
 
+    /**
+     * Taken before a member is read, so that changes and removals run one after another: two at once can neither
+     * leave no administrator nor combine into what neither asked for. One lock for all of them cannot deadlock, and
+     * this strength lets rows that refer to the organization be added meanwhile.
+     */
+    private void lockOrganization() {
+        jdbc.sql("SELECT id FROM organization WHERE id = ? FOR NO KEY UPDATE").param(Tenant.id()).query(UUID.class).single();
+    }
+
     private Member find(UUID userId) {
         return transaction.execute(status -> members.findById(new Member.Key(Tenant.id(), userId)))
                 .orElseThrow(() -> new NotFoundException(userId));
     }
 
     private void requireAnotherAdministrator(Member member) {
-        // Locks the administrators, so that two of them cannot remove each other at the same time.
         if (member.getRole() == Role.ADMIN && members.findByRole(Role.ADMIN).size() == 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An organization needs at least one administrator");
         }

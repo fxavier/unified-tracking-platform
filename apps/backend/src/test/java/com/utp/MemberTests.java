@@ -124,7 +124,7 @@ class MemberTests extends HttpTest {
         var manager = member(admin, "MANAGER", true);
         try (var thread = Executors.newSingleThreadExecutor()) {
             var changing = Tenant.callAs(admin.organizationId(), () -> transactions.execute(status -> {
-                jdbc.sql("SELECT user_id FROM member WHERE role = 'ADMIN' FOR UPDATE").query(UUID.class).list();
+                lockOrganization(admin);
                 jdbc.sql("UPDATE member SET role = 'ADMIN' WHERE user_id = ?").param(manager.userId()).update();
                 var request = thread.submit(() -> patch(admin, "/members/" + manager.userId(), Map.of("allEntities", false))
                         .expectStatus().isNoContent());
@@ -136,6 +136,31 @@ class MemberTests extends HttpTest {
         // An administrator sees everything, whatever was asked while they became one.
         assertThat(HttpTest.<List<Boolean>>read(get(admin, "/members"), "$[?(@.userId == '" + manager.userId() + "')].allEntities"))
                 .containsExactly(true);
+    }
+
+    @Test
+    void aRemovalThatWaitsWhileTheMemberBecomesTheOnlyAdministratorIsRefused() throws Exception {
+        var admin = newOrganization();
+        var manager = member(admin, "MANAGER", true);
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var removing = Tenant.callAs(admin.organizationId(), () -> transactions.execute(status -> {
+                lockOrganization(admin);
+                jdbc.sql("UPDATE member SET role = 'ADMIN', all_entities = true WHERE user_id = ?").param(manager.userId()).update();
+                jdbc.sql("UPDATE member SET role = 'MANAGER' WHERE user_id = ?").param(admin.userId()).update();
+                var request = thread.submit(() -> send(admin, HttpMethod.DELETE, "/members/" + manager.userId(), null)
+                        .expectStatus().isEqualTo(409));
+                assertThatThrownBy(() -> request.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return request;
+            }));
+            removing.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(HttpTest.<List<String>>read(get(manager, "/members"), "$[?(@.role == 'ADMIN')].userId"))
+                .containsExactly(manager.userId().toString());
+    }
+
+    /** What every change of who is an administrator takes first. */
+    private void lockOrganization(Session admin) {
+        jdbc.sql("SELECT id FROM organization WHERE id = ? FOR NO KEY UPDATE").param(admin.organizationId()).query(UUID.class).single();
     }
 
     // The table of specification §7.
