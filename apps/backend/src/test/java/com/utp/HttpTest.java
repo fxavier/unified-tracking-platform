@@ -69,8 +69,9 @@ abstract class HttpTest {
         registry.add("spring.datasource.password", () -> "utp_app");
         registry.add("spring.flyway.password", POSTGRES::getPassword);
         registry.add("utp.public-url", () -> "http://localhost:8080/");
-        registry.add("utp.traccar.url", TRACCAR::url);
-        registry.add("utp.traccar.token", () -> FakeTraccar.TOKEN);
+        registry.add("UTP_TRACCAR_URL", TRACCAR::url);
+        registry.add("UTP_TRACCAR_TOKEN", () -> FakeTraccar.TOKEN);
+        registry.add("UTP_TRACCAR_TIMEOUT", () -> "1s");
         registry.add("utp.traccar.secret", () -> TRACCAR_SECRET);
         // Tests start scheduled work themselves.
         registry.add("utp.jobs.initial-delay", () -> "P1D");
@@ -126,6 +127,7 @@ abstract class HttpTest {
     void returnToThePresent() {
         clock.reset();
         TRACCAR.down = false;
+        TRACCAR.failures.clear();
     }
 
     record Session(UUID organizationId, UUID userId, String token) {

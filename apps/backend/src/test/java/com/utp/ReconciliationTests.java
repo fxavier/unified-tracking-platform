@@ -8,9 +8,16 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.beans.factory.annotation.Autowired;
 
 class ReconciliationTests extends HttpTest {
+
+    @Autowired
+    MeterRegistry metrics;
 
     private final Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 
@@ -60,6 +67,61 @@ class ReconciliationTests extends HttpTest {
         assertThat(recordedTimes(admin, truck)).containsExactly(now.minus(Duration.ofHours(8)), now.plus(Duration.ofHours(1)));
     }
 
+    // The tracker had no coverage for days, and found some just when UTP was down.
+    @Test
+    void whatATrackerDeliversDaysLateDuringAnOutageIsRecoveredToo() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        reconcile();
+        TRACCAR.received(truck.imei(), now.minus(Duration.ofDays(6)), now.plus(Duration.ofMinutes(30)), -25.92, 32.6);
+        clock.advance(Duration.ofHours(1));
+        var before = recovered();
+        reconcile();
+        assertThat(HttpTest.<List<?>>read(history(admin, truck.entityId(), now.minus(Duration.ofDays(7)), now.minus(Duration.ofDays(5)),
+                "OPERATIONS"), "$")).hasSize(1);
+        assertThat(recovered() - before).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aTrackerThatFailsStopsNoOtherAndIsTriedAgainFromTheSameMoment(FakeTraccar.Failure failure) {
+        var admin = newOrganization();
+        var broken = trackedVehicle(admin);
+        var truck = trackedVehicle(admin);
+        reconcile();
+        TRACCAR.received(broken.imei(), now.minusSeconds(40), Instant.now(), -25.91, 32.6);
+        TRACCAR.received(truck.imei(), now.minusSeconds(40), Instant.now(), -25.91, 32.6);
+        TRACCAR.failures.put(broken.imei(), failure);
+        reconcile();
+        assertThat(recordedTimes(admin, truck)).hasSize(1);
+        assertThat(recordedTimes(admin, broken)).isEmpty();
+
+        // Runs that fail for this one do not count, however many there are.
+        clock.advance(Duration.ofHours(3));
+        reconcile();
+        TRACCAR.failures.clear();
+        reconcile();
+        assertThat(recordedTimes(admin, broken)).hasSize(1);
+        assertThat(recordedTimes(admin, truck)).hasSize(1);
+    }
+
+    @Test
+    void recoveredPositionsRaiseNoAlertWhenNewerOnesAreKnown() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var fence = geofenceBody("Armazém", truck);
+        fence.put("alertOnExit", true);
+        post(admin, "/geofences", fence).expectStatus().isCreated();
+        reconcile();
+        report(truck, now, -25.9, 32.6);
+        TRACCAR.received(truck.imei(), now.minusSeconds(50), Instant.now(), -26.5, 32.6);
+        TRACCAR.received(truck.imei(), now.minusSeconds(40), Instant.now(), -26.5, 32.6);
+        reconcile();
+        assertThat(recordedTimes(admin, truck)).hasSize(3);
+        assertThat(crossings(admin)).isEmpty();
+        assertThat(alerts(admin)).isEmpty();
+    }
+
     @Test
     void aNewOwnerNeverReceivesWhatATrackerSentBefore() {
         var previous = newOrganization();
@@ -83,6 +145,10 @@ class ReconciliationTests extends HttpTest {
         clock.advance(Duration.ofHours(3));
         reconcile();
         assertThat(recordedTimes(admin, truck)).isEmpty();
+    }
+
+    private double recovered() {
+        return metrics.counter("utp.positions.recovered").count();
     }
 
     private void reconcile() {

@@ -19,7 +19,9 @@
     <entry key='forward.type'>json</entry>
     <entry key='forward.url'>http://backend:8080/internal/ingest/traccar</entry>
     <entry key='forward.header'>X-Traccar-Secret: utp-traccar</entry>
-    <!-- Off by default, and the default limit of 100 waiting positions is too low (specification §9). -->
+    <!-- Off by default, and the default limit of 100 waiting positions is too low (specification §9). In 1 hour, 20
+         trackers that report every 10 seconds send 7,200 positions; this limit leaves room for what they had buffered.
+         The delay doubles each time, so 12 attempts last a little over an hour. Reconciliation finds the rest. -->
     <entry key='forward.retry.enable'>true</entry>
     <entry key='forward.retry.delay'>1000</entry>
     <entry key='forward.retry.count'>12</entry>

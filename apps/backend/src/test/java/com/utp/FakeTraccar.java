@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 
@@ -26,7 +27,13 @@ class FakeTraccar {
     record Position(String imei, Instant fixTime, Instant serverTime, double latitude, double longitude) {
     }
 
+    enum Failure {
+        ERROR, TIMEOUT, CUT_OFF
+    }
+
     volatile boolean down;
+    /** Trackers whose positions cannot be read, and how that fails. */
+    final Map<String, Failure> failures = new ConcurrentHashMap<>();
     private final List<String> devices = new ArrayList<>();
     private final List<Position> positions = new ArrayList<>();
     private final JsonMapper json = new JsonMapper();
@@ -67,7 +74,30 @@ class FakeTraccar {
         return devices.contains(imei);
     }
 
-    private synchronized void handle(HttpExchange exchange) throws IOException {
+    private void handle(HttpExchange exchange) throws IOException {
+        if (exchange.getRequestURI().getPath().equals("/api/positions")) {
+            var failure = failures.get(matchingImei(exchange));
+            if (failure == Failure.TIMEOUT) {
+                try {
+                    Thread.sleep(3000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                exchange.close();
+                return;
+            }
+            if (failure != null) {
+                respond(exchange, failure == Failure.ERROR ? 500 : 200, failure == Failure.ERROR ? null : new RawText("[{\"id\": 1, \"fixTi"));
+                return;
+            }
+        }
+        answer(exchange);
+    }
+
+    private record RawText(String text) {
+    }
+
+    private synchronized void answer(HttpExchange exchange) throws IOException {
         var request = exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath();
         if (down) {
             respond(exchange, 503, null);
@@ -93,13 +123,21 @@ class FakeTraccar {
     }
 
     private List<Position> matching(HttpExchange exchange) {
-        var query = Arrays.stream(exchange.getRequestURI().getRawQuery().split("&")).map(part -> part.split("=", 2))
-                .collect(Collectors.toMap(part -> part[0], part -> URLDecoder.decode(part[1], StandardCharsets.UTF_8)));
-        var imei = devices.get(Integer.parseInt(query.get("deviceId")) - 1);
+        var query = query(exchange);
+        var imei = matchingImei(exchange);
         var from = Instant.parse(query.get("from"));
         var to = Instant.parse(query.get("to"));
         return positions.stream().filter(position -> position.imei().equals(imei)
                 && !position.fixTime().isBefore(from) && !position.fixTime().isAfter(to)).toList();
+    }
+
+    private static Map<String, String> query(HttpExchange exchange) {
+        return Arrays.stream(exchange.getRequestURI().getRawQuery().split("&")).map(part -> part.split("=", 2))
+                .collect(Collectors.toMap(part -> part[0], part -> URLDecoder.decode(part[1], StandardCharsets.UTF_8)));
+    }
+
+    private synchronized String matchingImei(HttpExchange exchange) {
+        return devices.get(Integer.parseInt(query(exchange).get("deviceId")) - 1);
     }
 
     private static Map<String, Object> toJson(Position position) {
@@ -113,7 +151,7 @@ class FakeTraccar {
 
     private void respond(HttpExchange exchange, int status, Object body) throws IOException {
         try (exchange) {
-            var bytes = body == null ? new byte[0] : json.writeValueAsBytes(body);
+            var bytes = body == null ? new byte[0] : body instanceof RawText(var text) ? text.getBytes(StandardCharsets.UTF_8) : json.writeValueAsBytes(body);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(status, body == null ? -1 : bytes.length);
             exchange.getResponseBody().write(bytes);

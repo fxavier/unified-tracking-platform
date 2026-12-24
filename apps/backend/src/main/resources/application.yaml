@@ -86,6 +86,8 @@ utp:
     url: ${UTP_TRACCAR_URL:http://localhost:8082}
     token: ${UTP_TRACCAR_TOKEN}
     secret: ${UTP_TRACCAR_SECRET}
+    # How long to wait for an answer.
+    timeout: ${UTP_TRACCAR_TIMEOUT:30s}
   keycloak:
     url: ${UTP_KEYCLOAK_URL:http://localhost:8080/auth}
     realm: utp

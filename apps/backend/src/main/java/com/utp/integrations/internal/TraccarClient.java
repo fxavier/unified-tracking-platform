@@ -20,9 +20,10 @@ class TraccarClient {
 
     private final RestClient http;
 
-    TraccarClient(@Value("${utp.traccar.url}") String url, @Value("${utp.traccar.token}") String token) {
+    TraccarClient(@Value("${utp.traccar.url}") String url, @Value("${utp.traccar.token}") String token,
+            @Value("${utp.traccar.timeout}") Duration timeout) {
         var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
-        factory.setReadTimeout(Duration.ofSeconds(30));
+        factory.setReadTimeout(timeout);
         this.http = RestClient.builder().baseUrl(url + "/api").requestFactory(factory)
                 .defaultHeaders(headers -> {
                     headers.setBearerAuth(token);
