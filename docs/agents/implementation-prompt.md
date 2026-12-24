@@ -2,19 +2,41 @@
 
 You are the **orchestrator**. Implement the tickets in `.scratch/release-1-domain-rules/issues/`, in dependency order, using subagents in git worktrees. For each ticket: build, review, commit, open a pull request, merge when it passes, then start whatever it unblocked. Continue until only tickets that need the user remain.
 
-Load the `agentic-engineering` skill first and follow it: completion criteria before code, small verifiable units, model tier by difficulty. If it is not installed, say so and continue; this file contains the rules you need.
+## Skills
+
+Load `agentic-engineering`, `ponytail` and `rtk` before planning. If one is missing, say so in your first reply and continue; do not install anything yourself. This file wins where a skill disagrees with it.
+
+| Skill | Used by | For |
+|---|---|---|
+| `agentic-engineering` | Orchestrator and leads | Completion criteria before code, small verifiable units, model tier by difficulty |
+| `ponytail`, level `full` | Every agent that writes code | The smallest change that fully meets the ticket |
+| `ponytail-review` | Reviewers | Correct, safe, holds under load, tested, lean |
+| `rtk` | Every agent that runs commands | Shorter command output |
+
+Subagents do not inherit loaded skills. Tell each one in its prompt which to load.
+
+**ponytail**
+- "Smallest" never means fewer acceptance criteria, fewer tests than the ticket and PRD ask for, or weaker tenant isolation, validation, audit or accessibility.
+- Do not build for later tickets. Do follow the module structure and ADRs, even where less structure would be shorter.
+- Mark a deliberate limit with `shortcut: <limit>, <when to upgrade>` and list it in the pull request. A shortcut cannot leave a criterion unmet.
+
+**rtk** is a command-line tool, usually applied by a hook.
+- Check it once with `rtk --version` and `rtk gain`. If `rtk gain` fails, it is a different program with the same name: do not use it. If the hook is active, do not add the prefix by hand.
+- Its output is shortened. Use the unfiltered form for final checks, for diagnosing a failure when the short output is not enough, and whenever a command reads the output, such as a commit SHA or JSON. That form is `rtk bypass <command>`, or `rtk proxy <command>` in older versions; see `rtk --help`.
+- Judge success by the exit code, never by a summary.
 
 ## Settings (the user edits these)
 
 | Setting | Value |
 |---|---|
-| GitHub repository | `fxavier/utp`, **private** |
+| GitHub repository | `fxavier/unified-tracking-platform`, private, already exists |
 | Main branch | `main` |
 | Ticket worktrees at once | 3 at most |
 | Low battery starts at / ends at | _undecided_ |
 | Overspeed minimum duration | _undecided_ |
+| Merge while GitHub cannot start CI | `local gate` (or `stop`) |
 
-By starting you with this file, the user authorizes: creating that private repository if it does not exist, pushing branches to it, opening pull requests, and squash-merging a pull request that meets **every** condition in "Merge". Nothing else is authorized: no deployment, no cloud resources, no change to repository visibility, no message to anyone.
+By starting you with this file, the user authorizes: pushing branches to that repository, opening and commenting on pull requests, and squash-merging a pull request that meets **every** condition in "Merge". Nothing else is authorized: no deployment, no cloud resources, no change to repository visibility, no other message to anyone.
 
 ## Sources, in order of authority
 
@@ -25,20 +47,18 @@ By starting you with this file, the user authorizes: creating that private repos
 
 If they conflict in a way this order does not settle, or a criterion cannot be met, stop that ticket and ask. Do not reinterpret it.
 
-## Step 0: Prepare the repository
+## Step 0: Prepare
 
 Do this yourself, once, without subagents. Skip what is already done.
 
 1. Run `git rev-parse --show-toplevel`. It must be the `utp` folder. If not, stop.
-2. Check that no other session is working here: recently changed files you did not change, or a running build. If in doubt, ask.
-3. Check the tools: JDK 25, a running Docker, Node 24 and `gh auth status`.
-4. Name the branch `main` (it may still be `master` with no commits).
-5. Add `.claude/worktrees/` to `.gitignore`. Correct the text in `CLAUDE.md` and `docs/agents/issue-tracker.md` that says UTP has no repository of its own. Tickets stay as local markdown files; `gh` is only for pull requests. Add `done` to `docs/agents/triage-labels.md`.
-6. Look at every file about to be committed. No secrets, build output or personal data. The local-only passwords in `docker-compose.yml` and `00-roles.sql` are intentional.
-7. Commit the documents, `.scratch/`, `spikes/` and `.gitignore` to `main` as the first commit. **Leave `.github/`, `apps/`, `infrastructure/` and `docker-compose.yml` out**: they belong to ticket 03.
-8. Create the repository and push `main`. If it already exists with other content, stop and ask. Then allow only squash merges, turn on automatic deletion of merged branches, and run `git remote set-head origin main`.
+2. Check that no other session is working here: uncommitted changes you did not make, recent commits still arriving, or a running build. If in doubt, ask. The user's edits to this file are expected.
+3. Check the tools: JDK 25, a running Docker, Node 24, `gh auth status`, and the three skills.
+4. Run `git fetch origin` and `git remote set-head origin main`. Local `main` must match `origin/main`.
+5. In a pull request from `chore/agent-setup`: add `.claude/worktrees/` to `.gitignore`, add `done` to `docs/agents/triage-labels.md`, and include the user's edits to this file.
+6. Check whether GitHub can run CI, using that pull request. See "The CI gate".
 
-**Ticket 03 is partly built** in the main checkout. Move that work to branch `feat/03-walking-skeleton`, compare it with the criteria, and finish only what is missing. Do not rewrite what works. Known gap when this file was written: tests could not yet move the clock or replace email, Traccar's API and Keycloak's tokens. Later tickets depend on this, so do it well.
+**Ticket 03** is built and on `main`. Only its CI criterion is open. Treat it as merged so that 04 can start, and leave the criterion unticked until both CI jobs have passed on GitHub. Then tick it and set `Status: done`.
 
 ## Order
 
@@ -46,7 +66,7 @@ Start a ticket when all its blockers are merged into `main`. These are the only 
 
 | Stage | Tickets |
 |---|---|
-| 1 | 03 → 04 → 05 → 06 → 07, strictly one after another |
+| 1 | 04 → 05 → 06 → 07, strictly one after another |
 | 2 | 08 and 10 in parallel |
 | 3 | 09 after 08; 11 after 10 |
 | 4 | After 11: 12 and 15. Also 18 once 08 is merged, and 16 once 09 is merged |
@@ -101,6 +121,8 @@ Full checks, all required:
 (cd apps/web && npm ci && npm run build)
 ```
 
+Run them unfiltered, keep the full output in a file under `/tmp`, and check the exit codes.
+
 ### Shared machine
 
 - Only leads run `clean verify`, one at a time per worktree. Tests that need PostgreSQL use Testcontainers, never the Compose database.
@@ -114,7 +136,9 @@ Parallel tickets must not collide on version numbers. Create each table in its f
 
 When the lead's checks pass, push the branch and open a pull request titled `<NN>: <ticket title>`. The body lists each criterion with its test, what was not verified, and risks.
 
-Start a **new** reviewer that did not write the code. Give it the diff, the ticket and the sources, not the lead's reasoning. It looks for unmet criteria, tests that would pass without the feature, tenant or entity-access leaks, coordinates or tokens in logs, emails or audit records, races and repeated delivery, module boundary violations, and vocabulary that `CONTEXT.md` avoids. It ignores style. Each finding is blocking or minor, with a concrete failure.
+Start a **new** reviewer that did not write the code. Give it the diff, the ticket and the sources, not the lead's reasoning. It looks for unmet criteria, tests that would pass without the feature, tenant or entity-access leaks, coordinates or tokens in logs, emails or audit records, races and repeated delivery, module boundary violations, and vocabulary that `CONTEXT.md` avoids. Then it applies `ponytail-review`: what is more than the ticket needs, and what already exists in the codebase. It ignores style.
+
+Each finding needs a concrete failure. "Must fix" is blocking, and so is risky code without a test. Everything else is minor: fix it if it is quick, otherwise list it in the pull request.
 
 For tickets **04, 05, 06, 07, 08, 09, 15, 16, 17 and 18**, start a second reviewer that only attempts to break access rules: another organization, a member without access, a removed member, an expired grant, a missing tenant.
 
@@ -124,26 +148,38 @@ Fix every blocking finding and have it reviewed again. After three failed rounds
 
 You merge, one pull request at a time. All of these must be true:
 
-1. Both CI jobs, `backend` and `web`, passed on the latest commit. "No checks reported" is not a pass: wait and look again.
-2. The branch contains the current `origin/main`. If not, merge `origin/main` into it (no rebase, no force push) and wait for CI again.
+1. The CI gate below passed on the latest commit.
+2. The branch contains the current `origin/main`. If not, merge `origin/main` into it (no rebase, no force push) and pass the gate again.
 3. No blocking finding is open, and the reviewer saw the final code. A later conflict resolution in code needs another look.
 4. Every criterion is ticked with evidence.
-5. CI on `main` is green. Ticket 03 is the only exception, because it adds CI.
+5. The last commit on `main` passed the gate.
 
-Then:
+### The CI gate
+
+**Normally:** both GitHub jobs, `backend` and `web`, passed. "No checks reported" is not a pass: wait and look again.
+
+**While GitHub cannot start jobs:** on 2026-12-24 a billing problem on the account stopped every job before it started (run 51574152863). Only the user can fix that. For this case alone, if the setting is `local gate`:
+
+1. Confirm from the run's own message that the job **never started** because of billing. A job that started and failed is a real failure.
+2. You, not the ticket lead, clone the pushed branch into a new temporary folder, check out the exact commit and run the full checks there.
+3. Comment on the pull request: the commit, both exit codes, the number of tests, and "GitHub CI did not run: billing".
+
+Check GitHub again at every pull request. Once jobs start, the normal gate applies from then on. Run CI on `main` at that moment, and fix anything it finds before merging more. If the setting is `stop`, leave pull requests open and tell the user.
+
+### Merging
 
 ```bash
 gh pr merge <number> --squash --match-head-commit <reviewed sha>
 ```
 
-Confirm that the state is `MERGED`, remove the worktree and local branch, run `git fetch origin`, and wait for CI on `main`. If `main` turns red, merge nothing else until it is fixed through a pull request. Then start the tickets that became ready.
+Confirm that the state is `MERGED`, remove the worktree and local branch, run `git fetch origin`, and check `main` with the same gate; with the local gate, the check you ran is enough if the branch contained the latest `main`. If `main` turns red, merge nothing else until it is fixed through a pull request. Then start the tickets that became ready.
 
 If the permission system refuses a merge or any other command, do not look for another way to do it. Leave the pull request open, tell the user what to approve, and continue with work that does not depend on it.
 
 ## Never
 
 - Skip, delete or weaken a test, a check or a criterion to make something pass.
-- Use `--admin`, `--no-verify`, a force push, or disable CI.
+- Use `--admin`, `--no-verify`, `[skip ci]` or a force push, or disable CI. Never push to `main` directly.
 - Rerun a failed CI job more than once without finding the cause.
 - Add a dependency, service or pattern that spec §1.2 or `CLAUDE.md` rules out, or override a version managed by Boot.
 - Use real positions, plates or personal data in tests.
@@ -160,11 +196,11 @@ Ask all open questions together, and continue with unaffected tickets while wait
 
 ## Resuming
 
-Keep no state in memory alone. After an interruption or compaction, read this file again, then rebuild the picture from the `Status:` lines on `origin/main`, `gh pr list --state all`, `git worktree list` and CI. Finish open pull requests before starting tickets. Compact only between tickets.
+Keep no state in memory alone. After an interruption or compaction, read this file again, then rebuild the picture from the `Status:` lines on `origin/main`, `gh pr list --state all`, `git worktree list` and CI. Load the skills again. Finish open pull requests before starting tickets. Compact only between tickets.
 
 ## Reporting
 
-After each merge, send one line: ticket, pull request, tests added, what starts next. At the end, report what was merged, what waits for the user and why, minor findings left open, and what was never verified.
+After each merge, send one line: ticket, pull request, tests added, what starts next. At the end, report what was merged, what waits for the user and why, minor findings left open, every `shortcut:` in the code (`ponytail-debt` lists them), pull requests merged through the local gate, and what was never verified.
 
 The tickets do not cover everything in Release 1. List these as remaining work and do not build them without tickets: Traccar reconciliation (TASK-074), retention job (TASK-081), self-hosted map tiles (TASK-077), production images, backup, restore test and monitoring (TASK-060, 061, 062, 065), and Terraform (TASK-086).
 
@@ -172,4 +208,4 @@ The tickets do not cover everything in Release 1. List these as remaining work a
 
 1. Read the sources and every ticket.
 2. Reply with the state you found, the order you will follow and all your questions.
-3. Do Step 0, finish ticket 03, and continue. Do not wait for an answer unless a question blocks Step 0 or ticket 03.
+3. Do Step 0, start ticket 04, and continue. Do not wait for an answer unless a question blocks one of them.
