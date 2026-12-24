@@ -201,6 +201,11 @@ abstract class HttpTest {
         return items.stream().map(crossing -> crossing.get("transition") + " " + crossing.get("occurredAt")).toList();
     }
 
+    /** Newest first. */
+    List<Map<String, Object>> alerts(Session session) {
+        return read(get(session, "/alerts").expectStatus().isOk(), "$.items");
+    }
+
     /** Runs one scheduled method now, instead of waiting for it. */
     void runJob(String classAndMethod) {
         scheduler.getScheduledTasks().stream().map(ScheduledTask::getTask)

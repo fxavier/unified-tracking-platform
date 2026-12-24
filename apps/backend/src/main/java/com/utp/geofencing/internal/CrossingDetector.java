@@ -5,9 +5,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.utp.geofencing.CrossingRecorded;
 import com.utp.organization.Tenant;
 import com.utp.tracking.Position;
 import com.utp.tracking.PositionBatchProcessor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -21,9 +23,11 @@ class CrossingDetector implements PositionBatchProcessor {
     }
 
     private final JdbcClient jdbc;
+    private final ApplicationEventPublisher events;
 
-    CrossingDetector(JdbcClient jdbc) {
+    CrossingDetector(JdbcClient jdbc, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
+        this.events = events;
     }
 
     @Override
@@ -62,13 +66,17 @@ class CrossingDetector implements PositionBatchProcessor {
     }
 
     private void record(UUID entityId, State state) {
-        jdbc.sql("""
+        var id = UUID.randomUUID();
+        var recorded = jdbc.sql("""
                         INSERT INTO crossing (id, organization_id, geofence_id, entity_id, transition, occurred_at)
                         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
                         """)
-                .params(UUID.randomUUID(), Tenant.id(), state.geofenceId(), entityId,
+                .params(id, Tenant.id(), state.geofenceId(), entityId,
                         state.insideNow() ? "ENTERED" : "EXITED", Timestamp.from(state.pendingSince()))
-                .update();
+                .update() == 1;
+        if (recorded) {
+            events.publishEvent(new CrossingRecorded(Tenant.id(), id));
+        }
     }
 
     private void save(UUID entityId, UUID geofenceId, boolean inside, Instant pendingSince) {

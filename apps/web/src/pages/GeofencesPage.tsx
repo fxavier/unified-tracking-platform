@@ -8,7 +8,16 @@ import { useEntities } from './FleetPage'
 
 type Point = { latitude: number; longitude: number }
 type Shape = { circle: { center: Point; radiusMeters: number } | null; polygon: Point[] | null }
-type Geofence = Shape & { id: string; name: string; active: boolean; entityIds: string[] }
+type ActiveHours = { days: string[]; from: string; to: string }
+type Geofence = Shape & {
+  id: string
+  name: string
+  active: boolean
+  entityIds: string[]
+  alertOnEntry: boolean
+  alertOnExit: boolean
+  activeHours: ActiveHours | null
+}
 type Crossing = { id: string; geofenceName: string; entityId: string; transition: 'ENTERED' | 'EXITED'; occurredAt: string }
 /** What is being drawn: the centre alone for a circle, every corner for a polygon. */
 type Draft = { kind: 'circle' | 'polygon'; points: Point[]; radiusMeters: number }
@@ -27,19 +36,46 @@ function shapeOf({ kind, points, radiusMeters }: Draft): Shape {
     : { circle: null, polygon: points }
 }
 
+const days = {
+  MONDAY: 'Segunda',
+  TUESDAY: 'Terça',
+  WEDNESDAY: 'Quarta',
+  THURSDAY: 'Quinta',
+  FRIDAY: 'Sexta',
+  SATURDAY: 'Sábado',
+  SUNDAY: 'Domingo',
+}
+
+export function useGeofences() {
+  const api = useApi()
+  const { id } = useOrganization()
+  return useQuery({ queryKey: [id, 'geofences'], queryFn: () => api<Geofence[]>('/geofences') })
+}
+
+function formatAlerts({ alertOnEntry, alertOnExit, activeHours }: Geofence) {
+  if (!alertOnEntry && !alertOnExit) return 'Sem alertas'
+  const directions = [alertOnEntry && 'Entrada', alertOnExit && 'Saída'].filter(Boolean).join(' e ')
+  if (!activeHours) return `${directions}, sempre`
+  const chosen = Object.entries(days).filter(([day]) => activeHours.days.includes(day)).map(([, name]) => name.slice(0, 3).toLowerCase())
+  return `${directions}, ${activeHours.from.slice(0, 5)} às ${activeHours.to.slice(0, 5)} (${chosen.join(', ')})`
+}
+
 export function GeofencesPage() {
   const api = useApi()
   const queries = useQueryClient()
   const { id: organizationId, permissions } = useOrganization()
   const canManage = permissions.includes('geofence:manage')
-  const geofences = useQuery({ queryKey: [organizationId, 'geofences'], queryFn: () => api<Geofence[]>('/geofences') })
+  const geofences = useGeofences()
   const entities = useEntities()
   const [editing, setEditing] = useState<Geofence>()
   const [draft, setDraft] = useState(emptyDraft)
+  const [limited, setLimited] = useState(false)
+  const [problem, setProblem] = useState('')
   const map = useRef<MapLibre>(null)
   const edit = (geofence?: Geofence) => {
     setEditing(geofence)
     setDraft(geofence ? draftOf(geofence) : emptyDraft)
+    setLimited(Boolean(geofence?.activeHours))
   }
   const refresh = () => queries.invalidateQueries({ queryKey: [organizationId] })
   const save = useMutation({
@@ -76,8 +112,19 @@ export function GeofencesPage() {
               const form = event.currentTarget
               const data = new FormData(form)
               if (!complete) return
+              const noDay = limited && data.getAll('day').length === 0
+              setProblem(noDay ? 'Escolha pelo menos um dia.' : '')
+              if (noDay) return
               save.mutate(
-                { name: data.get('name'), active: data.get('active') === 'on', entityIds: data.getAll('entity'), ...shapeOf(draft) },
+                {
+                  name: data.get('name'),
+                  active: data.has('active'),
+                  entityIds: data.getAll('entity'),
+                  alertOnEntry: data.has('alertOnEntry'),
+                  alertOnExit: data.has('alertOnExit'),
+                  activeHours: limited ? { days: data.getAll('day'), from: data.get('from'), to: data.get('to') } : null,
+                  ...shapeOf(draft),
+                },
                 { onSuccess: () => form.reset() },
               )
             }}
@@ -133,6 +180,28 @@ export function GeofencesPage() {
                   ))}
               </div>
             </fieldset>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Alertas</legend>
+              <div className="flex flex-wrap gap-4">
+                <Checkbox label="Alertar à entrada" name="alertOnEntry" defaultChecked={editing?.alertOnEntry} />
+                <Checkbox label="Alertar à saída" name="alertOnExit" defaultChecked={editing?.alertOnExit} />
+                <Checkbox label="Só em certos dias e horas" checked={limited} onChange={(event) => setLimited(event.target.checked)} />
+              </div>
+              {limited && (
+                <>
+                  <div className="flex flex-wrap gap-4">
+                    {Object.entries(days).map(([day, name]) => (
+                      <Checkbox key={day} label={name} name="day" value={day} defaultChecked={editing?.activeHours?.days.includes(day)} />
+                    ))}
+                  </div>
+                  <div className="grid max-w-sm grid-cols-2 gap-3">
+                    <Input label="Das" name="from" type="time" required defaultValue={editing?.activeHours?.from.slice(0, 5) ?? '20:00'} />
+                    <Input label="Às" name="to" type="time" required defaultValue={editing?.activeHours?.to.slice(0, 5) ?? '06:00'} />
+                  </div>
+                  <p className="text-sm">Um horário que passa da meia-noite pertence ao dia em que começa.</p>
+                </>
+              )}
+            </fieldset>
             <div className="flex gap-2">
               <Button type="submit" disabled={save.isPending || !complete}>
                 Guardar
@@ -143,6 +212,7 @@ export function GeofencesPage() {
                 </Button>
               )}
             </div>
+            {problem && <Problem>{problem}</Problem>}
             {save.error && draft.kind === 'polygon' ? (
               <Problem>Não foi possível guardar. Verifique se os lados do polígono não se cruzam.</Problem>
             ) : (
@@ -152,12 +222,13 @@ export function GeofencesPage() {
         </Card>
       )}
       <Card title="Geocercas">
-        <Table headers={['Nome', 'Forma', 'Estado', 'Vigia', '']}>
+        <Table headers={['Nome', 'Forma', 'Estado', 'Alertas', 'Vigia', '']}>
           {geofences.data?.map((geofence) => (
             <tr key={geofence.id}>
               <td>{geofence.name}</td>
               <td>{geofence.circle ? `Círculo de ${geofence.circle.radiusMeters} m` : 'Polígono'}</td>
               <td>{geofence.active ? 'Ativa' : 'Inativa'}</td>
+              <td>{formatAlerts(geofence)}</td>
               <td>{entities.data?.filter(({ id }) => geofence.entityIds.includes(id)).map(({ name }) => name).join(', ')}</td>
               <td className="space-x-2 whitespace-nowrap">
                 <Button secondary onClick={() => map.current?.fitBounds(boundsOf(geofence), { padding: 60, maxZoom: 16 })}>

@@ -19,6 +19,15 @@ spring:
           audiences: utp-api
   application:
     name: utp
+  modulith:
+    events:
+      # Handled events are of no further use, and keeping them would outlive an erasure.
+      completion-mode: delete
+      # After the listener has returned, because listeners start their own transaction once the tenant is known.
+      completion: in-interceptor
+      jdbc:
+        schema-initialization:
+          enabled: false
   # The application connects as a restricted role; only Flyway connects as the owner (ADR-012).
   datasource:
     url: ${UTP_DB_URL:jdbc:postgresql://localhost:5432/utp}

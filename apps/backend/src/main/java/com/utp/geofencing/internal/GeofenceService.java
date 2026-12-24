@@ -10,6 +10,8 @@ import java.util.stream.Stream;
 
 import com.utp.audit.Audit;
 import com.utp.fleet.EntityAccess;
+import com.utp.geofencing.ActiveHours;
+import com.utp.geofencing.Crossings;
 import com.utp.organization.CurrentMember;
 import com.utp.organization.NotFoundException;
 import com.utp.organization.Tenant;
@@ -25,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 class GeofenceService {
 
     record GeofenceView(UUID id, String name, GeofenceDetails.Circle circle, List<GeofenceDetails.Point> polygon,
-            boolean active, Set<UUID> entityIds) {
+            boolean active, Set<UUID> entityIds, boolean alertOnEntry, boolean alertOnExit, ActiveHours activeHours) {
     }
 
     /** The shape as PostGIS reads it. Exactly one of them is present. */
@@ -48,7 +50,7 @@ class GeofenceService {
     @Transactional(readOnly = true)
     public List<GeofenceView> all() {
         return jdbc.sql("""
-                        SELECT id, name, active, radius_meters, ST_Y(center::geometry) AS latitude, ST_X(center::geometry) AS longitude,
+                        SELECT id, name, active, alert_on_entry, alert_on_exit, active_days, active_from, active_to, radius_meters, ST_Y(center::geometry) AS latitude, ST_X(center::geometry) AS longitude,
                                ST_AsGeoJSON(area, 9) AS area,
                                ARRAY(SELECT entity_id FROM geofence_entity WHERE geofence_id = id AND entity_id = ANY(?)) AS entity_ids
                         FROM geofence ORDER BY name, id
@@ -61,7 +63,8 @@ class GeofenceService {
                                     new GeofenceDetails.Point(row.getDouble("latitude"), row.getDouble("longitude")),
                                     row.getFloat("radius_meters")),
                             area == null ? null : points(area), row.getBoolean("active"),
-                            Set.of((UUID[]) row.getArray("entity_ids").getArray()));
+                            Set.of((UUID[]) row.getArray("entity_ids").getArray()), row.getBoolean("alert_on_entry"),
+                            row.getBoolean("alert_on_exit"), Crossings.activeHours(row));
                 }).list();
     }
 
@@ -75,6 +78,7 @@ class GeofenceService {
                         """)
                 .param("id", id).param("organization", Tenant.id()).param("name", details.name().strip()).param("active", details.active())
                 .param("center", shape.center()).param("radius", shape.radius()).param("area", shape.area()).update();
+        setAlerts(id, details);
         link(id, details.entityIds());
         record("GEOFENCE_CREATED", id);
         return id;
@@ -102,6 +106,7 @@ class GeofenceService {
                         """)
                 .param("id", id).param("name", details.name().strip()).param("active", details.active())
                 .param("center", shape.center()).param("radius", shape.radius()).param("area", shape.area()).update();
+        setAlerts(id, details);
         link(id, details.entityIds());
         record("GEOFENCE_UPDATED", id);
     }
@@ -119,6 +124,19 @@ class GeofenceService {
         if (jdbc.sql("SELECT id FROM geofence WHERE id = ? FOR UPDATE").param(id).query(UUID.class).optional().isEmpty()) {
             throw new NotFoundException(id);
         }
+    }
+
+    private void setAlerts(UUID id, GeofenceDetails details) {
+        var hours = details.activeHours();
+        jdbc.sql("""
+                        UPDATE geofence SET alert_on_entry = :entry, alert_on_exit = :exit, active_days = CAST(:days AS smallint[]),
+                            active_from = CAST(:from AS time), active_to = CAST(:to AS time)
+                        WHERE id = :id
+                        """)
+                .param("id", id).param("entry", details.alertOnEntry()).param("exit", details.alertOnExit())
+                .param("days", hours == null ? null : hours.days().stream().map(day -> (short) day.getValue()).toArray(Short[]::new))
+                .param("from", hours == null ? null : hours.from().toString()).param("to", hours == null ? null : hours.to().toString())
+                .update();
     }
 
     /** Leaves links to entities the member cannot see as they are. */
