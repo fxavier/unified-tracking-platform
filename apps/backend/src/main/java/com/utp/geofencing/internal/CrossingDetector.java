@@ -35,7 +35,10 @@ class CrossingDetector implements PositionBatchProcessor {
         this.events = events;
     }
 
-    /** Its geofences keep watching it, starting from its next position. */
+    /**
+     * Its geofences keep watching it, starting from the next position newer than its latest. That can still be one that
+     * its previous tracker recorded before the archive and sends only now.
+     */
     @EventListener
     void on(EntityUnarchived event) {
         locks.entity(event.entityId());

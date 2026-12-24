@@ -181,6 +181,21 @@ class ConditionAlertTests extends HttpTest {
         assertThat(alerts(admin)).as("once over the limit since it came back").hasSize(1);
     }
 
+    /** The job, which ends the silence of an entity without a tracker, does not run in between. */
+    @Test
+    void anOfflineAlertHasEndedWhenTheEntityIsBackBeforeTheNextCheck() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        report(truck, now(), Map.of("ignition", true));
+        silence(Duration.ofHours(3));
+        assertThat(alerts(admin)).singleElement().satisfies(alert ->
+                assertThat(alert).containsEntry("type", "OFFLINE").containsEntry("endedAt", null));
+
+        archive(admin, truck, "archive");
+        archive(admin, truck, "unarchive");
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNotNull());
+    }
+
     private void archive(Session admin, Tracked truck, String action) {
         post(admin, "/entities/" + truck.entityId() + "/" + action, null).expectStatus().isOk();
     }

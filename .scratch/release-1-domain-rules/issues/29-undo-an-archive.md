@@ -31,13 +31,15 @@ Tests, in the order of the criteria:
 4. The same, and `FleetTests.aTrackerLeftOnAnArchivedEntityIsTakenOffWhenItComesBack`
 5. `FleetTests.bringingBackAnEntityInUseOrTwiceChangesNothing`, `FleetTests.ofTwoWhoBringBackAnEntityAtOnceTheSecondLeavesItsNewTracker`
 6. `FleetTests.archivingWaitsForBringingBackAndWins`, `FleetTests.anEntityDeletedMeanwhileCannotBeBroughtBack`, `ErasureTests.deletingAndBringingBackAtOnceDoNotWaitForEachOther`
-7. `ConditionAlertTests.bringingAnEntityBackEndsWhatItsPreviousTrackerLeftOpenAndRaisesNothing`, `CrossingAlertTests.whereAnEntityWasBeforeItWasArchivedRaisesNoCrossingWhenItIsBack`
+7. `ConditionAlertTests.bringingAnEntityBackEndsWhatItsPreviousTrackerLeftOpenAndRaisesNothing`, `ConditionAlertTests.anOfflineAlertHasEndedWhenTheEntityIsBackBeforeTheNextCheck`, `CrossingAlertTests.whereAnEntityWasBeforeItWasArchivedRaisesNoCrossingWhenItIsBack`
 8. No automatic test: the web app has none. It builds, but was not seen in a browser
 
 Decisions:
 
-- Archiving never removed an entity from its geofences, so they watch it again once it has a tracker. The page says so. Its first position after coming back only shows where it is.
+- Archiving never removed an entity from its geofences, so they watch it again once it has a tracker. The page says so. The first new position after it comes back only shows where it stands.
 - Archiving does not end an open speed or battery alert. Bringing the entity back does, with that moment as its end.
 - Asking for an entity that is in use succeeds and does nothing, as the result is what was asked for.
 
 Limit: assigning a tracker at the very moment of archiving can still leave it on the archived entity (ticket 34). Bringing the entity back takes it off.
+
+Limit: positions that the old tracker recorded before the archive, but after the latest known one, can still arrive after the entity is back. They count as new, so they can raise a low battery alert, for example, or set where the entity stands for its geofences. This is unlikely, what they report is real, and any change of tracker already behaves this way.
