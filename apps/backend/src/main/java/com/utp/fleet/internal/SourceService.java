@@ -3,6 +3,7 @@ package com.utp.fleet.internal;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -77,18 +78,20 @@ class SourceService {
     }
 
     public void revoke(UUID id) {
-        var source = find(id);
+        var source = lock(id);
         requireNoneHidden(id);
-        source.revoke();
-        assignments.endCurrentOfSource(id, clock.instant());
+        // As precise as the database, so that both tables get exactly the same moment.
+        var now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        source.revoke(now);
+        assignments.endCurrentOfSource(id, now);
         // What it records from now on is unknown to UTP, and the tracker can be registered again.
         jdbc.sql("UPDATE source_directory SET revoked_at = ? WHERE source_id = ? AND revoked_at IS NULL")
-                .params(Timestamp.from(clock.instant()), id).update();
+                .params(Timestamp.from(now), id).update();
         record("SOURCE_REVOKED", null);
     }
 
     public UUID assign(UUID sourceId, UUID entityId, Instant from) {
-        if (!find(sourceId).isActive() || !entities.find(entityId).isActive()) {
+        if (!lock(sourceId).isActive() || !entities.find(entityId).isActive()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The tracker is revoked or the entity is archived");
         }
         var id = UUID.randomUUID();
@@ -122,10 +125,20 @@ class SourceService {
     }
 
     private TrackingSource find(UUID id) {
+        requireVisible(id);
+        return sources.findById(id).orElseThrow();
+    }
+
+    /** Must be the first to load the tracker in the transaction, so that it is read as it is after the wait. */
+    private TrackingSource lock(UUID id) {
+        requireVisible(id);
+        return sources.findWithLockById(id).orElseThrow();
+    }
+
+    private void requireVisible(UUID id) {
         if (all().stream().noneMatch(source -> source.id().equals(id))) {
             throw new NotFoundException(id);
         }
-        return sources.findById(id).orElseThrow();
     }
 
     private void record(String action, UUID entityId) {

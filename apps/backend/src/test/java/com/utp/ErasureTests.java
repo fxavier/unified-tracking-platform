@@ -158,6 +158,45 @@ class ErasureTests extends HttpTest {
         assertThat(TRACCAR.positionsOf(imei)).containsExactly(moved, moved.plusSeconds(60));
     }
 
+    /** The first owner's tracker had a clock that runs ahead, so UTP holds a position recorded after it was revoked. */
+    @Test
+    void erasingDoesNotReachWhatTheNextOwnerRecordedAfterTheTrackerWasRevoked() {
+        var previous = newOrganization();
+        var theirs = vehicle(previous, "AAA-1");
+        var imei = imei();
+        String tracker = read(post(previous, "/sources", Map.of("externalId", imei)), "$.id");
+        var assigned = daysAgo(1);
+        assign(previous, tracker, theirs, assigned.toString()).expectStatus().isCreated();
+        var revoked = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+        var ahead = revoked.plusSeconds(230);
+        for (var time : List.of(assigned, ahead)) {
+            report(imei, time, -25.9, 32.6, Map.of()).expectStatus().isNoContent();
+            TRACCAR.received(imei, time, time.equals(ahead) ? revoked : time, -25.9, 32.6);
+        }
+        post(previous, "/sources/" + tracker + "/revoke", null).expectStatus().isNoContent();
+
+        clock.advance(Duration.ofMinutes(1));
+        var next = newOrganization();
+        var truck = vehicle(next, "BBB-1");
+        String same = read(post(next, "/sources", Map.of("externalId", imei)).expectStatus().isCreated(), "$.id");
+        assign(next, same, truck, null).expectStatus().isCreated();
+        clock.advance(Duration.ofMinutes(4));
+        var later = List.of(revoked.plusSeconds(120), revoked.plusSeconds(180), revoked.plusSeconds(240));
+        for (var time : later) {
+            report(imei, time, -25.9, 32.6, Map.of()).expectStatus().isNoContent();
+            TRACCAR.received(imei, time, time, -25.9, 32.6);
+        }
+
+        erase(previous, new Tracked(theirs, tracker, imei), null, null).expectStatus().isAccepted();
+        runJob("TraccarErasure.erase");
+
+        assertThat(completedAt(previous)).isNotNull();
+        assertThat(TRACCAR.positionsOf(imei)).containsExactlyElementsOf(later);
+        assertThat(owner.sql("SELECT count(*) FROM position WHERE entity_id = ?").param(UUID.fromString(theirs))
+                .query(Long.class).single()).isZero();
+        assertThat(positions(next, truck)).containsExactlyInAnyOrderElementsOf(later);
+    }
+
     @Test
     void erasingDoesNotReachWhatAPreviousOwnerRecorded() {
         var previous = newOrganization();

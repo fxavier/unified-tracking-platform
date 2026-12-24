@@ -45,6 +45,47 @@ class FleetTests extends HttpTest {
     }
 
     @Test
+    void aTrackerCannotBeAssignedWhileItIsBeingRevoked() throws Exception {
+        var ana = newOrganization();
+        var truck = vehicle(ana, "AAA-1");
+        var tracker = tracker(ana);
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var assigning = Tenant.callAs(ana.organizationId(), () -> transactions.execute(status -> {
+                jdbc.sql("UPDATE tracking_source SET status = 'REVOKED' WHERE id = ?").param(UUID.fromString(tracker)).update();
+                var request = thread.submit(() -> assign(ana, tracker, truck, null).expectStatus().isEqualTo(409));
+                assertThatThrownBy(() -> request.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return request;
+            }));
+            assigning.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(HttpTest.<List<?>>read(get(ana, "/sources/" + tracker + "/assignments"), "$")).isEmpty();
+    }
+
+    @Test
+    void revokingWaitsForAnAssignmentBeingMadeAndEndsIt() throws Exception {
+        var ana = newOrganization();
+        var truck = vehicle(ana, "AAA-1");
+        var tracker = tracker(ana);
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var revoking = Tenant.callAs(ana.organizationId(), () -> transactions.execute(status -> {
+                jdbc.sql("SELECT id FROM tracking_source WHERE id = ? FOR NO KEY UPDATE").param(UUID.fromString(tracker))
+                        .query(UUID.class).single();
+                jdbc.sql("""
+                                INSERT INTO source_assignment (id, organization_id, source_id, entity_id, valid_during)
+                                VALUES (gen_random_uuid(), ?, ?, ?, tstzrange(now() - interval '1 hour', NULL))
+                                """)
+                        .params(ana.organizationId(), UUID.fromString(tracker), UUID.fromString(truck)).update();
+                var request = thread.submit(() -> post(ana, "/sources/" + tracker + "/revoke", null).expectStatus().isNoContent());
+                assertThatThrownBy(() -> request.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return request;
+            }));
+            revoking.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(HttpTest.<List<String>>read(get(ana, "/sources/" + tracker + "/assignments"), "$[*].to"))
+                .hasSize(1).doesNotContainNull();
+    }
+
+    @Test
     void aLimitedManagerCannotRevokeATrackerPlannedForAHiddenVehicle() {
         var admin = newOrganization();
         var hidden = vehicle(admin, "AAA-1");
