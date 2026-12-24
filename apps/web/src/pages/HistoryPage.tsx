@@ -163,10 +163,11 @@ function Export({ request }: { request: Request }) {
       <ErrorMessage error={create.error} />
       {create.data && (
         <p role="status" className="mt-2 text-sm">
-          <a className="font-medium text-blue-700 underline" href={`/api/v1${create.data.path}`} download>
+          {/* A new tab, because a link that no longer works opens a page that says so. */}
+          <a className="font-medium text-blue-700 underline" href={`/api/v1${create.data.path}`} target="_blank" rel="noopener">
             Descarregar ficheiro
           </a>{' '}
-          (a ligação funciona até {formatTime(create.data.expiresAt, timeZone)}, para quem a tiver)
+          (a ligação funciona até {formatTime(create.data.expiresAt, timeZone)}, para quem a tiver, enquanto o seu acesso o permitir)
         </p>
       )}
     </Card>
