@@ -26,6 +26,7 @@ export const actions: Record<string, string> = {
   ENTITY_CREATED: 'Veículo ou ativo criado',
   ENTITY_UPDATED: 'Veículo ou ativo alterado',
   ENTITY_ARCHIVED: 'Veículo ou ativo arquivado',
+  ENTITY_UNARCHIVED: 'Veículo ou ativo desarquivado',
   SOURCE_REGISTERED: 'Rastreador registado',
   SOURCE_REVOKED: 'Rastreador revogado',
   SOURCE_ASSIGNED: 'Rastreador associado',

@@ -13,11 +13,13 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.utp.fleet.EntitySettings;
+import com.utp.fleet.EntityUnarchived;
 import com.utp.organization.Organizations;
 import com.utp.organization.Suspensions;
 import com.utp.organization.Tenant;
 import com.utp.tracking.ConditionChanged.Type;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -81,6 +83,14 @@ class ConditionMonitor implements PositionBatchProcessor {
     /** Recording may have stopped during a suspension, so silence counts only from its end. */
     private static Instant reactivatedAt(Suspensions suspensions) {
         return suspensions.lastEnd().orElse(Instant.EPOCH);
+    }
+
+    @EventListener
+    void on(EntityUnarchived event) {
+        locks.entity(event.entityId());
+        for (var type : Type.values()) {
+            end(event.entityId(), type, clock.instant());
+        }
     }
 
     /** Receives no late positions, so these neither start nor end a condition. */
