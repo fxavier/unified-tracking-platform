@@ -28,7 +28,7 @@ Tests, in the order of the criteria:
 1. `MemberTests.aFormerMemberKeepsTheirNameInTheAuditLog`
 2. and 3. `InvitationTests.theLogShowsNoNewNameOfSomeoneWhoWasRemovedUntilTheyAcceptAgain`
 4. `MemberTests.aFormerMemberKeepsTheirNameInTheAuditLog`, `MemberTests.aMemberWhoAlsoWorksForUtpIsNamedAsAMember`, `InvitationTests.theLogNamesUtpsStaffOnlyOnceTheyHaveAccepted`
-5. `MemberTests.theLongestNameStopsNobody`
+5. `MemberTests.theLongestNameStopsNobody`, and for UTP's staff `SupportAccessTests.theLongestNameStopsNoStaff`
 6. `KeycloakTests.theWebAppsTokenCarriesThePersonsName`, which signs in to the real Keycloak as the web app does
 7. The name is a column of the record: `RetentionTests.auditRecordsGoAfterTwoYearsAndTheApplicationCannotDeleteOthers`, `MemberTests.eachRoleCanDoOnlyWhatItAllows`, `SupportAccessTests.aGrantLastsADayAndAllowsLookingOnly`, `TenantIsolationTests`
 8. No automated test: the web app has none. It builds; it was not seen in a browser.
@@ -39,6 +39,7 @@ Decisions:
 
 - The page shows a current member under the name they have now, as before, and a former member under the name in each record. Someone who changed their name before leaving therefore appears under both.
 - If the member list cannot be loaded, or a member's account is gone from Keycloak, the page also uses the name in the record.
+- Beside the name of anyone not in the member list, UTP's staff included, the page shows the first 8 characters of their identifier, which open to the whole one by touch or keyboard. People can change their own name in Keycloak, so a former member could otherwise appear only as a colleague.
 
 Limits:
 
@@ -46,3 +47,12 @@ Limits:
 - The name is the one in Keycloak, which people can change themselves.
 
 Full backend run on 2026-12-24: 216 tests, no failures. A first full run had one failure, `CrossingAlertTests.acknowledgingShowsWhoAndWhenAndNothingElse`: test tokens now carry the person's own name, and that test still expected the old fixed one. The web app builds.
+
+2026-12-24: The independent review found four minor points, all fixed.
+
+- The recorded name hid the identifier of someone who has left; see the decisions.
+- `staff_name` held 200 characters, so a longer name of UTP's staff made the action fail. V20 now makes it `TEXT` too. No view or function uses the column, and the previous version reads and writes it as before.
+- The page said "Nome desconhecido" of current members while the member list loaded, or when it failed. It now says so only once the list is there, and shows the error if it fails.
+- An outdated comment in `TenantFilter`.
+
+The full run above was before `main` and ticket 33 were merged in and before these fixes. After them ran `SupportAccessTests`, `MemberTests`, `InvitationTests`, `SuspensionTests`, `RetentionTests`, `CrossingAlertTests`, `TenantIsolationTests` and `ModularityTests`: 80 tests, no failures. The web app builds; the page was not seen in a browser. The full run is left to CI.
