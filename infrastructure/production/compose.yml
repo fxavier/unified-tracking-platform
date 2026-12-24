@@ -9,6 +9,9 @@ x-service: &service
     options: { max-size: 20m, max-file: "5" }
   security_opt: ["no-new-privileges:true"]
 
+# For addresses with sslmode=verify-full&sslrootcert=/etc/database-ca.pem
+x-database-ca: &database-ca ${UTP_DB_CA:-/dev/null}:/etc/database-ca.pem:ro
+
 services:
   web:
     <<: *service
@@ -54,6 +57,7 @@ services:
       UTP_SMTP_PASSWORD: ${UTP_SMTP_PASSWORD:?UTP_SMTP_PASSWORD is missing}
       UTP_SMTP_TLS: ${UTP_SMTP_TLS:-true}
       UTP_MAIL_FROM: ${UTP_MAIL_FROM:?UTP_MAIL_FROM is missing}
+    volumes: [*database-ca]
     depends_on:
       keycloak: { condition: service_healthy }
     healthcheck:
@@ -95,6 +99,7 @@ services:
       UTP_MAIL_FROM: ${UTP_MAIL_FROM}
     ports: ["127.0.0.1:8090:8080"]
     volumes:
+      - *database-ca
       - ../docker/keycloak/utp-realm.json:/opt/keycloak/data/import/utp-realm.json:ro
     healthcheck:
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /auth/realms/utp HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
@@ -124,6 +129,7 @@ services:
       interval: 10s
       retries: 30
     volumes:
+      - *database-ca
       - ../docker/traccar/traccar.xml:/opt/traccar/conf/traccar.xml:ro
 
 volumes:

@@ -22,3 +22,11 @@
 - [ ] A budget alert exists before the first paid resource
 - [ ] A release is deployed to staging with one command, after which sign-in, the live map and a test position work
 - [ ] A second `terraform plan` shows no changes
+
+## Comments
+
+2026-12-24: Decided by the user: agents use a new AWS profile, `utp-staging`, and no other; the budget limit is 100 US dollars a month. **Still open: the domain.** The user has none yet, and staging cannot be deployed without one.
+
+2026-12-24: The Terraform code, the deployment command and `docs/runbooks/staging.md` are written. The plan is tested against stand-ins, and the database setup against PostgreSQL with an administrator that is not a superuser. Nothing has run against AWS yet, so every criterion stays open.
+
+2026-12-24: There is no bucket for exports, unlike the criterion above, because exports are stored in the database since ticket 09 and it would stay empty. To be confirmed by the user.

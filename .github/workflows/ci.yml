@@ -39,6 +39,21 @@ jobs:
       - run: npm run build
 
   # Builds the images once. What is scanned and tested here is exactly what is published.
+  infrastructure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Plans against stand-ins, so this needs no access to AWS.
+      - run: |
+          terraform() { docker run --rm -v "$PWD/infrastructure/terraform:/t" -w "/t/$1" hashicorp/terraform:1.15.7 "${@:2}"; }
+          terraform . fmt -check -recursive
+          for directory in utp staging; do
+            terraform $directory init -backend=false -input=false
+            terraform $directory validate
+          done
+          terraform utp test
+      - run: shellcheck infrastructure/terraform/*.sh
+
   images:
     needs: [backend, web]
     runs-on: ubuntu-latest

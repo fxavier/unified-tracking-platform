@@ -124,6 +124,7 @@ step "UTP's database user is confined"
 [ "$(database -d utp -c "SELECT count(*) FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner WHERE r.rolname = 'utp_app'")" = 0 ]
 [ "$(database -d utp -c "SELECT rolsuper OR rolbypassrls OR rolcreaterole FROM pg_roles WHERE rolname IN ('utp_app', 'utp_owner') ORDER BY 1 DESC LIMIT 1")" = f ]
 [ "$(docker exec -e PGPASSWORD="$APP" utp-production-test-db psql -h 127.0.0.1 -U utp_app -d utp -Atc 'SELECT count(*) FROM position')" = 0 ]
+docker exec -i -e PGPASSWORD="$APP" utp-production-test-db psql -qAtX -h 127.0.0.1 -U utp_app -d utp < "$STACK/check-database.sql"
 
 step "everything starts again after the machine restarts, and its logs are limited"
 for container in $(compose ps -q); do

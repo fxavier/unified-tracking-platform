@@ -7,3 +7,8 @@ dist/
 .env
 /build/
 *.pmtiles
+.terraform/
+*.tfstate*
+*.tfvars
+*.tfplan
+/infrastructure/terraform/utp/.terraform.lock.hcl
