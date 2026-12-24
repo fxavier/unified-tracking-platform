@@ -47,8 +47,8 @@ export function FleetPage() {
       return refresh()
     },
   })
-  const archive = useMutation({
-    mutationFn: (id: string) => api(`/entities/${id}/archive`, { method: 'POST' }),
+  const change = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'archive' | 'unarchive' }) => api(`/entities/${id}/${action}`, { method: 'POST' }),
     onSuccess: refresh,
   })
   const formType = editing?.type ?? type
@@ -72,17 +72,31 @@ export function FleetPage() {
                     </Button>
                     <Button
                       secondary
-                      onClick={() => confirm(`Arquivar ${entity.name}? O rastreador será desassociado.`) && archive.mutate(entity.id)}
+                      onClick={() =>
+                        confirm(`Arquivar ${entity.name}? O rastreador será desassociado.`) && change.mutate({ id: entity.id, action: 'archive' })
+                      }
                     >
                       Arquivar
                     </Button>
                   </>
                 )}
+                {canManage && entity.status === 'ARCHIVED' && (
+                  <Button
+                    secondary
+                    disabled={change.isPending}
+                    onClick={() =>
+                      confirm(`Desarquivar ${entity.name}? Volta sem rastreador: associe um na página Rastreadores. As suas geocercas mantêm-se.`) &&
+                      change.mutate({ id: entity.id, action: 'unarchive' })
+                    }
+                  >
+                    Desarquivar
+                  </Button>
+                )}
               </td>
             </tr>
           ))}
         </Table>
-        <ErrorMessage error={entities.error ?? archive.error} />
+        <ErrorMessage error={entities.error ?? change.error} />
       </Card>
       {/* Saving before the first list arrives would leave that older list on screen. */}
       {canManage && entities.data && (

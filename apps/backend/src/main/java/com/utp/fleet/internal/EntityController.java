@@ -63,4 +63,10 @@ class EntityController {
     EntityView archive(@PathVariable UUID id) {
         return service.archive(id);
     }
+
+    @PostMapping("/{id}/unarchive")
+    @PreAuthorize("hasAuthority('fleet:manage')")
+    EntityView unarchive(@PathVariable UUID id) {
+        return service.unarchive(id);
+    }
 }

@@ -338,6 +338,28 @@ class ErasureTests extends HttpTest {
         }
     }
 
+    /** Holding the lock stands for an erasure under way. */
+    @Test
+    void deletingAndBringingBackAtOnceDoNotWaitForEachOther() throws Exception {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var path = "/entities/" + truck.entityId();
+        post(admin, path + "/archive", null).expectStatus().isOk();
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var waiting = new ArrayList<Future<?>>();
+            transactions.executeWithoutResult(status -> {
+                locks.entity(UUID.fromString(truck.entityId()));
+                waiting.add(threads.submit(() -> send(admin, HttpMethod.DELETE, path, null).expectStatus().isNoContent()));
+                assertThatThrownBy(() -> waiting.get(0).get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                waiting.add(threads.submit(() -> post(admin, path + "/unarchive", null).expectStatus().isNotFound()));
+                assertThatThrownBy(() -> waiting.get(1).get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            });
+            for (var request : waiting) {
+                request.get(10, TimeUnit.SECONDS);
+            }
+        }
+    }
+
     @Test
     void anEndHandledAfterTheErasureDoesNotComeBack() {
         var admin = newOrganization();

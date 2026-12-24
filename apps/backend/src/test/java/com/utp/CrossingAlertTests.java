@@ -62,6 +62,30 @@ class CrossingAlertTests extends HttpTest {
     }
 
     @Test
+    void whereAnEntityWasBeforeItWasArchivedRaisesNoCrossingWhenItIsBack() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        watched(admin, truck, true, true, null);
+        report(truck, clock.instant().minusSeconds(7200), INSIDE, 32.6);
+        post(admin, "/entities/" + truck.entityId() + "/archive", null).expectStatus().isOk();
+        post(admin, "/entities/" + truck.entityId() + "/unarchive", null).expectStatus().isOk();
+        assign(admin, truck.sourceId(), truck.entityId(), null).expectStatus().isCreated();
+        for (int i = 0; i < 2; i++) {
+            clock.advance(Duration.ofMinutes(1));
+            report(truck, clock.instant(), OUTSIDE, 32.6);
+        }
+        assertThat(alerts(admin)).isEmpty();
+        assertThat(crossings(admin)).isEmpty();
+
+        // The geofence still watches it.
+        for (int i = 0; i < 2; i++) {
+            clock.advance(Duration.ofMinutes(1));
+            report(truck, clock.instant(), INSIDE, 32.6);
+        }
+        assertThat(alerts(admin)).extracting(alert -> alert.get("type")).containsExactly("GEOFENCE_ENTERED");
+    }
+
+    @Test
     void processingTheSameCrossingTwiceRaisesOneAlert(@Autowired ApplicationEventPublisher events, @Autowired TransactionTemplate transaction) {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);

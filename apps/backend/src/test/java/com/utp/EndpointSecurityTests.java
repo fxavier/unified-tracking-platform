@@ -56,6 +56,7 @@ class EndpointSecurityTests extends HttpTest {
             Map.entry("GET /api/v1/my-settings", permission("alerts:read")),
             Map.entry("PUT /api/v1/my-settings", permission("alerts:read")),
             Map.entry("POST /api/v1/entities/{id}/archive", permission("fleet:manage")),
+            Map.entry("POST /api/v1/entities/{id}/unarchive", permission("fleet:manage")),
             Map.entry("DELETE /api/v1/entities/{id}", permission("privacy:manage")),
             Map.entry("GET /api/v1/erasures", permission("privacy:manage")),
             Map.entry("GET /api/v1/sources/{id}/assignments", permission("fleet:read")),
