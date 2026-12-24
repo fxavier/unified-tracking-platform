@@ -32,7 +32,7 @@ Tests, in the order of the criteria:
 5. `FleetTests.bringingBackAnEntityInUseOrTwiceChangesNothing`, `FleetTests.ofTwoWhoBringBackAnEntityAtOnceTheSecondLeavesItsNewTracker`
 6. `FleetTests.archivingWaitsForBringingBackAndWins`, `FleetTests.anEntityDeletedMeanwhileCannotBeBroughtBack`, `ErasureTests.deletingAndBringingBackAtOnceDoNotWaitForEachOther`
 7. `ConditionAlertTests.bringingAnEntityBackEndsWhatItsPreviousTrackerLeftOpenAndRaisesNothing`, `ConditionAlertTests.anOfflineAlertHasEndedWhenTheEntityIsBackBeforeTheNextCheck`, `CrossingAlertTests.whereAnEntityWasBeforeItWasArchivedRaisesNoCrossingWhenItIsBack`
-8. No automatic test: the web app has none. It builds, but was not seen in a browser
+8. Tried in a browser on 2026-12-24, also at phone width: archived, brought back, and a tracker assigned again. No automatic test, because the web app has none
 
 Decisions:
 
