@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
 import { useAuth } from 'react-oidc-context'
-import { type Me, OrganizationContext, useApi } from './api'
+import { type Invitation, type Me, OrganizationContext, roles, useApi } from './api'
 import { AlertsPage } from './pages/AlertsPage'
 import { AuditPage } from './pages/AuditPage'
 import { FleetPage } from './pages/FleetPage'
@@ -14,7 +14,7 @@ import { PlatformPage } from './pages/PlatformPage'
 import { PrivacyPage } from './pages/PrivacyPage'
 import { TrackersPage } from './pages/TrackersPage'
 import { PurposeContext } from './purpose'
-import { Button, ErrorMessage, Select } from './ui'
+import { Button, Card, ErrorMessage, Select } from './ui'
 
 type Entry = { path: string; label: string; permission: string; page: ReactNode }
 
@@ -41,12 +41,19 @@ function useHash() {
   )
 }
 
+/** The organization whose invitation the person followed. Links in invitations end with it. */
+function followedInvitation() {
+  const id = new URLSearchParams(location.search).get('invitation') ?? ''
+  return /^[0-9a-f-]{36}$/i.test(id) ? id : null
+}
+
 export function App() {
   const auth = useAuth()
   const signedOut = !auth.isLoading && !auth.isAuthenticated && !auth.activeNavigator && !auth.error
 
   useEffect(() => {
-    if (signedOut) void auth.signinRedirect({ url_state: location.hash })
+    const followed = followedInvitation()
+    if (signedOut) void auth.signinRedirect({ url_state: (followed ? `?invitation=${followed}` : '') + location.hash })
   }, [signedOut, auth])
 
   if (auth.error && !auth.isAuthenticated) {
@@ -66,12 +73,14 @@ function SignedIn() {
   const hash = useHash()
   const [selected, setSelected] = useState<string>()
   const purpose = useState('')
-  const me = useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/me') })
+  const followed = followedInvitation()
+  const me = useQuery({ queryKey: ['me', followed], queryFn: () => api<Me>(followed ? `/me?invitation=${followed}` : '/me') })
 
   if (me.isPending) return <Message>A carregar…</Message>
   if (me.isError) return <Message><ErrorMessage error={me.error} /></Message>
 
-  const { organizations, supported, platformAdministrator } = me.data
+  const { organizations, supported, platformAdministrator, invitations } = me.data
+  const invalid = followed && ![...organizations.map(({ id }) => id), ...invitations.map(({ organizationId }) => organizationId)].includes(followed)
   const organization = [...organizations, ...supported].find(({ id }) => id === selected) ?? organizations[0] ?? null
   const suspended = organization?.status === 'SUSPENDED'
   const available = pages.filter(({ permission }) => !suspended && organization?.permissions.includes(permission))
@@ -118,6 +127,10 @@ function SignedIn() {
         </header>
         {/* The key discards every page's state when the organization changes. */}
         <main key={organization?.id} className="mx-auto max-w-6xl space-y-4 p-4">
+          {invitations.map((invitation) => (
+            <InvitationCard key={invitation.organizationId} invitation={invitation} followed={invitation.organizationId === followed} />
+          ))}
+          {invalid && <p role="alert">Este convite já não é válido, ou foi enviado para outro email. Peça um novo a quem o convidou.</p>}
           {organization?.role === null && (
             <p role="status" className="rounded border border-amber-600 bg-amber-50 p-4">
               Está a ver {organization.name} com acesso de apoio. Só pode consultar, e tudo o que abrir fica na auditoria da organização.
@@ -130,11 +143,54 @@ function SignedIn() {
             </p>
           )}
           <PurposeContext value={purpose}>
-            {current?.page ?? (!suspended && <p>Não pertence a nenhuma organização. Contacte o administrador.</p>)}
+            {current?.page ?? (!suspended && !invalid && invitations.length === 0 && <p>Não pertence a nenhuma organização. Contacte o administrador.</p>)}
           </PurposeContext>
         </main>
       </div>
     </OrganizationContext>
+  )
+}
+
+function InvitationCard({ invitation, followed }: { invitation: Invitation; followed: boolean }) {
+  const auth = useAuth()
+  const api = useApi()
+  const queries = useQueryClient()
+  const path = `/invitations/${invitation.organizationId}`
+  const accept = useMutation({
+    mutationFn: () => api(path, { method: 'POST' }),
+    // Signing in again gives a token that names the organization, and asks for the second factor if one is needed.
+    onSuccess: () => auth.signinRedirect({ url_state: '' }),
+  })
+  const refuse = useMutation({
+    mutationFn: () => api(path, { method: 'DELETE' }),
+    onSuccess: () => {
+      history.replaceState(null, '', '/')
+      return queries.invalidateQueries({ queryKey: ['me'] })
+    },
+  })
+  // Whoever set a password from this invitation has answered it already. Accepting twice changes nothing.
+  const answered = followed && invitation.newAccount
+  const { mutate } = accept
+  useEffect(() => {
+    if (answered) mutate()
+  }, [answered, mutate])
+
+  if (answered && !accept.isError) return <p role="status">A entrar em {invitation.organizationName}…</p>
+  return (
+    <Card title={`Convite de ${invitation.organizationName}`}>
+      <p className="mb-3 text-sm break-words">
+        Se aceitar, passa a ser membro com a função {roles[invitation.role]}, e os administradores desta organização veem o seu nome e email.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={accept.isPending || accept.isSuccess || refuse.isPending} onClick={() => accept.mutate()}>
+          Aceitar
+        </Button>
+        <Button secondary disabled={accept.isPending || accept.isSuccess || refuse.isPending} onClick={() => refuse.mutate()}>
+          Recusar
+        </Button>
+      </div>
+      <ErrorMessage error={accept.error ?? refuse.error} />
+    </Card>
   )
 }
 
