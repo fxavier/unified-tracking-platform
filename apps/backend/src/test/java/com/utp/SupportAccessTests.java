@@ -67,7 +67,7 @@ class SupportAccessTests extends HttpTest {
         post(staff, "/geofences", geofenceBody("x", truck)).expectStatus().isForbidden();
         send(staff, HttpMethod.PUT, "/my-settings", Map.of("alertEmails", true)).expectStatus().isForbidden();
         send(staff, HttpMethod.DELETE, "/support-access", null).expectStatus().isForbidden();
-        for (var closed : List.of("/members", "/audit-events", "/organization", "/erasures", "/tracking/quarantine", "/support-access", "/my-settings")) {
+        for (var closed : List.of("/entities/" + truck.entityId(), "/sources/" + truck.sourceId() + "/assignments", "/members", "/audit-events", "/organization", "/erasures", "/tracking/quarantine", "/support-access", "/my-settings")) {
             get(staff, closed).expectStatus().isForbidden();
         }
         get(staff(other), "/tracking/latest").expectStatus().isForbidden();

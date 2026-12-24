@@ -65,10 +65,10 @@ class SourceService {
                         INSERT INTO source_directory AS d (provider, external_id, organization_id, source_id) VALUES ('traccar', ?, ?, ?)
                         ON CONFLICT (provider, external_id) DO UPDATE SET organization_id = EXCLUDED.organization_id,
                             source_id = EXCLUDED.source_id, revoked_at = NULL,
-                            available_from = CASE WHEN d.organization_id = EXCLUDED.organization_id THEN d.available_from ELSE d.revoked_at END
+                            available_from = CASE WHEN d.organization_id = EXCLUDED.organization_id THEN d.available_from ELSE CAST(? AS timestamptz) END
                         WHERE d.revoked_at IS NOT NULL
                         """)
-                .params(externalId, Tenant.id(), id).update() == 1;
+                .params(externalId, Tenant.id(), id, Timestamp.from(clock.instant())).update() == 1;
         if (!free) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Conflicts with existing data");
         }
@@ -92,7 +92,12 @@ class SourceService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The tracker is revoked or the entity is archived");
         }
         var id = UUID.randomUUID();
-        assignments.add(id, sourceId, entityId, from == null ? clock.instant() : from);
+        var start = from == null ? clock.instant() : from;
+        // Never before this organization had the tracker: an erasure deletes from Traccar for the whole assignment,
+        // which would reach what another organization recorded.
+        var availableFrom = jdbc.sql("SELECT available_from FROM source_directory WHERE source_id = ? AND available_from IS NOT NULL")
+                .param(sourceId).query(Timestamp.class).optional().map(Timestamp::toInstant);
+        assignments.add(id, sourceId, entityId, availableFrom.filter(start::isBefore).orElse(start));
         record("SOURCE_ASSIGNED", entityId);
         return id;
     }

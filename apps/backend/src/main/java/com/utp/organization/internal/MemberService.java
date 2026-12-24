@@ -70,6 +70,9 @@ class MemberService {
             identities.requireSecondFactor(userId);
         }
         transaction.executeWithoutResult(status -> {
+            // Locks the administrators before the member is read, so that changes run one after another and two at
+            // once cannot combine into what neither asked for.
+            members.findByRole(Role.ADMIN);
             var member = find(userId);
             if (changes.role() != null && changes.role() != Role.ADMIN) {
                 requireAnotherAdministrator(member);

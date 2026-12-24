@@ -17,11 +17,11 @@ public class SourceDirectory {
 
     /**
      * @param revokedAt null while in use
-     * @param availableFrom null unless another organization had it before
+     * @param availableFrom when this organization registered it, or null when no other had it before
      */
     public record Source(UUID organizationId, UUID sourceId, Instant revokedAt, Instant availableFrom) {
 
-        /** What it recorded before belongs to another organization, and what it records after being revoked to nobody. */
+        /** What it recorded before belongs to another organization or to nobody, as does what it records after being revoked. */
         public boolean owns(Instant recordedAt) {
             return (availableFrom == null || !recordedAt.isBefore(availableFrom)) && (revokedAt == null || recordedAt.isBefore(revokedAt));
         }

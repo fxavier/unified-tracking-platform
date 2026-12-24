@@ -159,6 +159,24 @@ class ErasureTests extends HttpTest {
     }
 
     @Test
+    void erasingDoesNotReachWhatAPreviousOwnerRecorded() {
+        var previous = newOrganization();
+        var truck = trackedVehicle(previous);
+        TRACCAR.received(truck.imei(), now.minusSeconds(600), now.minusSeconds(600), -25.9, 32.6);
+        post(previous, "/sources/" + truck.sourceId() + "/revoke", null).expectStatus().isNoContent();
+
+        var next = newOrganization();
+        var theirs = vehicle(next, "AAA-1");
+        String tracker = read(post(next, "/sources", Map.of("externalId", truck.imei())).expectStatus().isCreated(), "$.id");
+        assign(next, tracker, theirs, daysAgo(1).toString()).expectStatus().isCreated();
+        erase(next, new Tracked(theirs, tracker, truck.imei()), null, null).expectStatus().isAccepted();
+        runJob("TraccarErasure.erase");
+
+        assertThat(completedAt(next)).isNotNull();
+        assertThat(TRACCAR.positionsOf(truck.imei())).containsExactly(now.minusSeconds(600));
+    }
+
+    @Test
     void whatWasStoredBeforeAnAssignmentWasEndedInThePastIsErasedToo() {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);

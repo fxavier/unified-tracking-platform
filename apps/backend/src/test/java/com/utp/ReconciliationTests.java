@@ -170,6 +170,23 @@ class ReconciliationTests extends HttpTest {
     }
 
     @Test
+    void whatATrackerRecordsWhileNobodyHasItReachesNoNewOwner() {
+        var previous = newOrganization();
+        var truck = trackedVehicle(previous);
+        post(previous, "/sources/" + truck.sourceId() + "/revoke", null).expectStatus().isNoContent();
+        clock.advance(Duration.ofHours(1));
+
+        var next = newOrganization();
+        var other = vehicle(next, "AAA-1");
+        String tracker = read(post(next, "/sources", Map.of("externalId", truck.imei())).expectStatus().isCreated(), "$.id");
+        assign(next, tracker, other, now.minus(Duration.ofDays(1)).toString()).expectStatus().isCreated();
+        var theirs = new Tracked(other, tracker, truck.imei());
+        report(theirs, now.plus(Duration.ofMinutes(30)), -25.91, 32.6);
+
+        assertThat(recordedTimes(next, theirs)).isEmpty();
+    }
+
+    @Test
     void revokingATrackerDoesNotLoseWhatItSentBefore() {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);

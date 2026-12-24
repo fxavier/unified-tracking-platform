@@ -91,6 +91,10 @@ class AlertListeners {
     }
 
     private void raise(Crossings.Crossing crossing) {
+        // Deleted meanwhile, and the crossing with it.
+        if (!crossings.holdGeofence(crossing.geofenceId())) {
+            return;
+        }
         var now = Timestamp.from(clock.instant());
         jdbc.sql("""
                         INSERT INTO alert (id, organization_id, entity_id, type, crossing_id, geofence_id, occurred_at, created_at, email_due_at)

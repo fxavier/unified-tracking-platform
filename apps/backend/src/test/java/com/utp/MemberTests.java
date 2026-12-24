@@ -4,13 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import com.utp.organization.Role;
 import com.utp.organization.Tenant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -112,6 +115,44 @@ class MemberTests extends HttpTest {
         }
         post(manager, "/entities", Map.of("name", "x")).expectStatus().isForbidden();
         assertThat(HttpTest.<Boolean>read(get(manager, "/my-settings"), "$.alertEmails")).isFalse();
+    }
+
+    /** The open transaction stands for another administrator's promotion that has not committed yet. */
+    @Test
+    void twoChangesAtOnceRunOneAfterTheOther() throws Exception {
+        var admin = newOrganization();
+        var manager = member(admin, "MANAGER", true);
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var changing = Tenant.callAs(admin.organizationId(), () -> transactions.execute(status -> {
+                jdbc.sql("SELECT user_id FROM member WHERE role = 'ADMIN' FOR UPDATE").query(UUID.class).list();
+                jdbc.sql("UPDATE member SET role = 'ADMIN' WHERE user_id = ?").param(manager.userId()).update();
+                var request = thread.submit(() -> patch(admin, "/members/" + manager.userId(), Map.of("allEntities", false))
+                        .expectStatus().isNoContent());
+                assertThatThrownBy(() -> request.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return request;
+            }));
+            changing.get(10, TimeUnit.SECONDS);
+        }
+        // An administrator sees everything, whatever was asked while they became one.
+        assertThat(HttpTest.<List<Boolean>>read(get(admin, "/members"), "$[?(@.userId == '" + manager.userId() + "')].allEntities"))
+                .containsExactly(true);
+    }
+
+    // The table of specification §7.
+    @Test
+    void theRolesHaveThePermissionsOfTheSpecification() {
+        var all = Set.of("organization:read", "organization:update", "members:manage", "fleet:read", "fleet:manage",
+                "tracking:read", "tracking:read_history", "geofence:read", "geofence:manage", "alerts:read",
+                "alerts:manage", "reports:read", "reports:export", "audit:read", "privacy:manage");
+        var manager = new HashSet<>(all);
+        manager.removeAll(Set.of("members:manage", "organization:update", "privacy:manage", "audit:read"));
+
+        assertThat(Role.values()).containsExactly(Role.ADMIN, Role.MANAGER, Role.OPERATOR, Role.VIEWER);
+        assertThat(Role.ADMIN.permissions()).isEqualTo(all);
+        assertThat(Role.MANAGER.permissions()).isEqualTo(manager);
+        assertThat(Role.OPERATOR.permissions()).containsExactlyInAnyOrder("fleet:read", "tracking:read", "geofence:read",
+                "alerts:read", "alerts:manage");
+        assertThat(Role.VIEWER.permissions()).containsExactlyInAnyOrder("fleet:read", "tracking:read");
     }
 
     @Test

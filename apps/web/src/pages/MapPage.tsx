@@ -41,15 +41,21 @@ function useLocated() {
 
   // A vehicle added while the map is open: asks for the list again, once for each id that is not in it.
   const sought = useRef(new Set<string>())
+  // A new request would cancel the one under way, and positions arrive faster than a slow answer.
+  const asking = useRef(false)
   const { data: known, refetch } = entities
   useEffect(() => {
     if (!known) return
     const unknown = (latest.data?.positions ?? []).filter(
       ({ entityId }) => !sought.current.has(entityId) && !known.some(({ id }) => id === entityId),
     )
-    if (unknown.length === 0) return
-    unknown.forEach(({ entityId }) => sought.current.add(entityId))
-    void refetch()
+    if (unknown.length === 0 || asking.current) return
+    asking.current = true
+    // Only a successful answer counts: after a failed one, the next positions ask again.
+    void refetch().then(({ isSuccess }) => {
+      asking.current = false
+      if (isSuccess) unknown.forEach(({ entityId }) => sought.current.add(entityId))
+    })
   }, [latest.data, known, refetch])
 
   const located: Located[] = (latest.data?.positions ?? []).flatMap((position) => {
