@@ -1,14 +1,68 @@
 package com.utp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
+import com.utp.organization.Tenant;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class FleetTests extends HttpTest {
+
+    @Autowired
+    JdbcClient jdbc;
+    @Autowired
+    TransactionTemplate transactions;
+
+    /** The open transaction stands for another member's request that has not committed yet. */
+    @Test
+    void savingAnEntityDoesNotUndoThatItWasArchived() throws Exception {
+        var ana = newOrganization();
+        var generator = asset(ana, "Gerador");
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var saving = Tenant.callAs(ana.organizationId(), () -> transactions.execute(status -> {
+                jdbc.sql("UPDATE tracked_entity SET status = 'ARCHIVED' WHERE id = ?").param(UUID.fromString(generator)).update();
+                var request = thread.submit(() -> send(ana, HttpMethod.PUT, "/entities/" + generator, Map.of("name", "Gerador 2"))
+                        .expectStatus().isOk());
+                assertThatThrownBy(() -> request.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return request;
+            }));
+            saving.get(10, TimeUnit.SECONDS);
+        }
+        get(ana, "/entities/" + generator).expectBody().jsonPath("$.name").isEqualTo("Gerador 2")
+                .jsonPath("$.status").isEqualTo("ARCHIVED");
+    }
+
+    @Test
+    void aLimitedManagerCannotRevokeATrackerPlannedForAHiddenVehicle() {
+        var admin = newOrganization();
+        var hidden = vehicle(admin, "AAA-1");
+        var manager = member(admin, "MANAGER", false);
+        var free = tracker(admin);
+        assign(admin, free, hidden, clock.instant().plus(Duration.ofDays(1)).toString()).expectStatus().isCreated();
+
+        post(manager, "/sources/" + free + "/revoke", null).expectStatus().isForbidden();
+        assertThat(HttpTest.<List<?>>read(get(admin, "/sources/" + free + "/assignments"), "$")).hasSize(1);
+
+        // One that was on a hidden vehicle in the past concerns it no longer.
+        var past = tracker(admin);
+        String assignment = read(assign(admin, past, vehicle(admin, "AAA-2"), "2026-01-01T00:00:00Z"), "$.id");
+        post(admin, "/sources/" + past + "/assignments/" + assignment + "/end", Map.of("to", "2026-02-01T00:00:00Z"))
+                .expectStatus().isNoContent();
+        post(manager, "/sources/" + past + "/revoke", null).expectStatus().isNoContent();
+        post(admin, "/sources/" + free + "/revoke", null).expectStatus().isNoContent();
+    }
 
     @Test
     void registersVehiclesAndAssets() {

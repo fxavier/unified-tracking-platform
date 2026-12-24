@@ -123,6 +123,31 @@ class GeofenceTests extends HttpTest {
     }
 
     @Test
+    void savingAShapeAsItWasShownDoesNotForgetWhoIsInside() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        // As precise as a click on the map.
+        var polygon = geofenceBody("Cidade", truck);
+        polygon.remove("circle");
+        polygon.put("polygon", List.of(point(-25.89012345678912, 32.59012345678912), point(-25.89012345678912, 32.61012345678912),
+                point(-25.91012345678912, 32.61012345678912), point(-25.91012345678912, 32.59012345678912)));
+        var circle = geofenceBody("Depósito", truck);
+        circle.put("circle", Map.of("center", point(-25.90012345678912, 32.60012345678912), "radiusMeters", 1000));
+        for (var body : List.of(polygon, circle)) {
+            post(admin, "/geofences", body).expectStatus().isCreated();
+        }
+        at(truck, 0, INSIDE);
+
+        for (var shown : HttpTest.<List<Map<String, Object>>>read(get(admin, "/geofences"), "$")) {
+            shown.put("alertOnExit", true);
+            put(admin, (String) shown.remove("id"), shown);
+        }
+        at(truck, 1, OUTSIDE);
+        at(truck, 2, OUTSIDE);
+        assertThat(crossings(admin)).containsExactly("EXITED " + minute(1), "EXITED " + minute(1));
+    }
+
+    @Test
     void anImpossibleShapeIsRejected() {
         var admin = newOrganization();
         var both = geofenceBody("X", null);

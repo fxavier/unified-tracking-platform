@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -85,7 +86,7 @@ class OrganizationController {
     OrganizationView create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody NewOrganization request) {
         var admin = request.administrator();
         return service.create(UUID.fromString(jwt.getSubject()), request.name(),
-                request.timeZone() == null ? ZoneId.of("Africa/Maputo") : request.timeZone(),
+                request.timeZone() == null ? ZoneId.of("Africa/Maputo") : region(request.timeZone()),
                 admin.email(), admin.firstName(), admin.lastName());
     }
 
@@ -112,6 +113,15 @@ class OrganizationController {
     @PatchMapping("/organization")
     @PreAuthorize("hasAuthority('organization:update')")
     OrganizationView update(@Valid @RequestBody OrganizationChanges changes) {
-        return service.update(changes.name(), changes.timeZone(), changes.retentionDays());
+        return service.update(changes.name(), changes.timeZone() == null ? null : region(changes.timeZone()), changes.retentionDays());
+    }
+
+    /** Java also accepts offsets such as GMT+2, which browsers do not know. */
+    private static ZoneId region(ZoneId zone) {
+        var id = zone.getId();
+        if (id.equals("UTC") || id.contains("/") && ZoneId.getAvailableZoneIds().contains(id)) {
+            return zone;
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The time zone must be a region, such as Africa/Maputo, or UTC");
     }
 }

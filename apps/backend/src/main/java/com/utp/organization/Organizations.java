@@ -84,6 +84,10 @@ public class Organizations {
         });
     }
 
+    public boolean isMember(UUID userId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM member WHERE user_id = ?)").param(userId).query(Boolean.class).single();
+    }
+
     public List<UUID> administrators() {
         return jdbc.sql("SELECT user_id FROM member WHERE role = 'ADMIN'").query(UUID.class).list();
     }

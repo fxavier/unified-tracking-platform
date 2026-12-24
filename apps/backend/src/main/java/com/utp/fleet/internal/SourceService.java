@@ -77,7 +77,9 @@ class SourceService {
     }
 
     public void revoke(UUID id) {
-        find(id).revoke();
+        var source = find(id);
+        requireNoneHidden(id);
+        source.revoke();
         assignments.endCurrentOfSource(id, clock.instant());
         // What it records from now on is unknown to UTP, and the tracker can be registered again.
         jdbc.sql("UPDATE source_directory SET revoked_at = ? WHERE source_id = ? AND revoked_at IS NULL")
@@ -102,6 +104,16 @@ class SourceService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The assignment has already ended or starts later");
         }
         record("SOURCE_UNASSIGNED", assignment.entityId());
+    }
+
+    /** The tracker may be free now but planned for an entity that the member cannot see. */
+    private void requireNoneHidden(UUID id) {
+        var visible = access.visible();
+        var now = clock.instant();
+        if (assignments.ofSource(id).stream().anyMatch(assignment -> !visible.contains(assignment.entityId())
+                && (assignment.to() == null || assignment.to().isAfter(now)))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This tracker also concerns entities you cannot see");
+        }
     }
 
     private TrackingSource find(UUID id) {

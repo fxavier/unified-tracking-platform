@@ -16,6 +16,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 class TenantIsolationTests extends HttpTest {
 
+    /** What isolate_tenant (migration V2) creates, as PostgreSQL prints it. */
+    private static final String ONLY_THIS_ORGANIZATION =
+            "(organization_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)";
+
     @Autowired
     JdbcClient app;
 
@@ -68,7 +72,15 @@ class TenantIsolationTests extends HttpTest {
             owner.sql("ALTER TABLE unprotected_probe ENABLE ROW LEVEL SECURITY").update();
             assertThat(unprotectedTenantTables()).containsExactly("unprotected_probe");
             owner.sql("ALTER TABLE unprotected_probe FORCE ROW LEVEL SECURITY").update();
+            assertThat(unprotectedTenantTables()).as("it has no policy").containsExactly("unprotected_probe");
+            owner.sql("SELECT isolate_tenant('unprotected_probe')").query((row, number) -> 0).list();
             assertThat(unprotectedTenantTables()).isEmpty();
+            // The database allows whatever any one policy allows.
+            for (var policy : List.of("USING (true)", "FOR SELECT USING (true)", "FOR INSERT WITH CHECK (true)")) {
+                owner.sql("CREATE POLICY open ON unprotected_probe " + policy).update();
+                assertThat(unprotectedTenantTables()).as(policy).containsExactly("unprotected_probe");
+                owner.sql("DROP POLICY open ON unprotected_probe").update();
+            }
         } finally {
             owner.sql("DROP TABLE unprotected_probe").update();
         }
@@ -81,10 +93,14 @@ class TenantIsolationTests extends HttpTest {
                         JOIN pg_namespace n ON n.oid = c.relnamespace
                         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'organization_id' AND NOT a.attisdropped
                         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
-                          AND NOT (c.relrowsecurity AND c.relforcerowsecurity)
+                          AND (NOT (c.relrowsecurity AND c.relforcerowsecurity)
+                              OR NOT EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname)
+                              OR EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname
+                                  AND (p.qual IS DISTINCT FROM :expected OR p.with_check IS DISTINCT FROM :expected)))
                           AND c.relname <> 'source_directory'
                         ORDER BY c.relname
                         """)
+                .param("expected", ONLY_THIS_ORGANIZATION)
                 .query(String.class).list();
     }
 }

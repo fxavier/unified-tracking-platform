@@ -84,29 +84,29 @@ public class PositionIngestion {
         var suspensions = organizations.suspensions();
         // Sorted by entity, so that two transactions always take the locks below in the same order.
         var byEntity = new TreeMap<UUID, List<IncomingPosition>>();
-        var reported = false;
+        var quarantined = false;
         for (var position : batch) {
             // Before anything is stored, the quarantine included.
             if (erased.test(position.recordedAt()) || suspensions.discard(position.recordedAt(), now)) {
                 continue;
-            }
-            if (!reported) {
-                reported = true;
-                sources.reported(sourceId, now);
             }
             var problem = problemWith(position, now);
             var entity = problem == null ? sources.entityAt(sourceId, position.recordedAt()) : Optional.<UUID>empty();
             if (entity.isPresent()) {
                 byEntity.computeIfAbsent(entity.get(), id -> new ArrayList<>()).add(position);
             } else {
-                quarantine(sourceId, position, problem == null ? "NO_ASSIGNMENT" : problem, now);
+                quarantined |= quarantine(sourceId, position, problem == null ? "NO_ASSIGNMENT" : problem, now);
             }
         }
         int total = 0;
         for (var entry : byEntity.entrySet()) {
             var entityId = entry.getKey();
             locks.entity(entityId);
-            var latest = jdbc.sql("SELECT recorded_at FROM latest_position WHERE entity_id = ?").param(entityId)
+            // An erasure can remove the latest position and leave older ones.
+            var latest = jdbc.sql("""
+                            SELECT coalesce((SELECT recorded_at FROM latest_position WHERE entity_id = :entity),
+                                (SELECT max(recorded_at) FROM position WHERE entity_id = :entity))
+                            """).param("entity", entityId)
                     .query(Timestamp.class).optional().map(Timestamp::toInstant).orElse(Instant.MIN);
             var erasedForEntity = erasures.ofEntity(entityId);
             var stored = entry.getValue().stream()
@@ -126,6 +126,10 @@ public class PositionIngestion {
                 conditions.heard(entityId, now);
             }
             total += stored.size();
+        }
+        // Reconciliation reads positions again that UTP already has, which says nothing about the tracker now.
+        if (total > 0 || quarantined) {
+            sources.reported(sourceId, now);
         }
         return total;
     }
@@ -188,14 +192,15 @@ public class PositionIngestion {
                 .update();
     }
 
-    private void quarantine(UUID sourceId, IncomingPosition position, String reason, Instant now) {
-        jdbc.sql("""
+    /** @return false when it was already there */
+    private boolean quarantine(UUID sourceId, IncomingPosition position, String reason, Instant now) {
+        return jdbc.sql("""
                         INSERT INTO position_quarantine (id, organization_id, source_id, event_id, recorded_at, reason, payload, received_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?) ON CONFLICT DO NOTHING
                         """)
                 .params(UUID.randomUUID(), Tenant.id(), sourceId, position.eventId(), Timestamp.from(position.recordedAt()),
                         reason, json.writeValueAsString(position), Timestamp.from(now))
-                .update();
+                .update() == 1;
     }
 
     private static Position toPosition(UUID entityId, IncomingPosition p) {

@@ -9,8 +9,11 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.IdClass;
+import org.hibernate.annotations.DynamicUpdate;
 
+/** Updates only what has changed, so that of two requests at once neither undoes the other. */
 @Entity
+@DynamicUpdate
 @IdClass(Member.Key.class)
 class Member {
 
@@ -37,9 +40,10 @@ class Member {
     }
 
     void change(Role newRole, Boolean newAllEntities) {
+        // An administrator always sees everything, but nobody chose that for what comes after.
+        var chosen = role != Role.ADMIN && allEntities;
         role = newRole == null ? role : newRole;
-        // An administrator always sees everything.
-        allEntities = role == Role.ADMIN || (newAllEntities == null ? allEntities : newAllEntities);
+        allEntities = role == Role.ADMIN || (newAllEntities == null ? chosen : newAllEntities);
     }
 
     void setAlertEmails(boolean wanted) {

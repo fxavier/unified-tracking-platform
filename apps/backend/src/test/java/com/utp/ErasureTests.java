@@ -80,6 +80,22 @@ class ErasureTests extends HttpTest {
     }
 
     @Test
+    void afterAnErasureALateOlderPositionIsNotTheLatest() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        report(truck, now.minusSeconds(7200), -25.9, 32.6);
+        report(truck, now.minusSeconds(600), -25.9, 32.6);
+        erase(admin, truck, now.minusSeconds(3600), null).expectStatus().isAccepted();
+
+        report(truck, now.minusSeconds(9000), -25.8, 32.6);
+        assertThat(positions(admin, truck.entityId())).hasSize(2);
+        assertThat(HttpTest.<List<?>>read(get(admin, "/tracking/latest"), "$.positions")).isEmpty();
+
+        report(truck, Instant.now().plusSeconds(1), -25.8, 32.6);
+        assertThat(HttpTest.<List<?>>read(get(admin, "/tracking/latest"), "$.positions")).hasSize(1);
+    }
+
+    @Test
     void erasedPositionsNeverComeBack() {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);
@@ -242,6 +258,25 @@ class ErasureTests extends HttpTest {
         clock.advance(Duration.ofHours(25));
         runJob("TraccarErasure.erase");
         assertThat(TRACCAR.positionsOf(truck.imei())).containsExactly(daysAgo(3));
+    }
+
+    @Test
+    void anErasureThatFailsInTraccarHoldsUpNoOther() {
+        var admin = newOrganization();
+        // One on either side, because the order in which they are erased is not defined.
+        var trucks = List.of(trackedVehicle(admin), trackedVehicle(admin), trackedVehicle(admin));
+        for (var truck : trucks) {
+            TRACCAR.received(truck.imei(), now.minusSeconds(600), now.minusSeconds(600), -25.9, 32.6);
+            erase(admin, truck, daysAgo(1), null).expectStatus().isAccepted();
+        }
+        TRACCAR.failures.put(trucks.get(1).imei(), FakeTraccar.Failure.ERROR);
+        runJob("TraccarErasure.erase");
+        assertThat(trucks).extracting(truck -> TRACCAR.positionsOf(truck.imei()).size()).containsExactly(0, 1, 0);
+        assertThat(HttpTest.<List<?>>read(get(admin, "/erasures"), "$[?(@.completedAt == null)]")).hasSize(1);
+
+        TRACCAR.failures.clear();
+        runJob("TraccarErasure.erase");
+        assertThat(HttpTest.<List<?>>read(get(admin, "/erasures"), "$[?(@.completedAt == null)]")).isEmpty();
     }
 
     @Test

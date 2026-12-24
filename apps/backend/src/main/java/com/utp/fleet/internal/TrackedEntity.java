@@ -11,8 +11,11 @@ import jakarta.persistence.Id;
 import jakarta.persistence.MapsId;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicUpdate;
 
+/** Updates only what has changed, so that of two requests at once neither undoes the other. */
 @Entity
+@DynamicUpdate
 class TrackedEntity {
 
     enum Type { VEHICLE, ASSET }

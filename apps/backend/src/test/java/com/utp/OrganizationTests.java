@@ -38,6 +38,21 @@ class OrganizationTests extends HttpTest {
         patch(ana, "/organization", Map.of("timeZone", "Africa/Atlantis")).expectStatus().isBadRequest();
     }
 
+    // The browser cannot show times in a zone it does not know, and the whole web app would fail.
+    @Test
+    void aTimeZoneIsARegionOrUtc() {
+        var ana = newOrganization();
+
+        for (var unknown : List.of("GMT+2", "+02:00", "UTC+2", "EST5EDT", "Z")) {
+            patch(ana, "/organization", Map.of("timeZone", unknown)).expectStatus().isBadRequest();
+            asPlatformAdministrator(HttpMethod.POST, "/platform/organizations", Map.of("name", "Zone " + UUID.randomUUID(),
+                    "timeZone", unknown, "administrator", Map.of("email", UUID.randomUUID() + "@example.com", "firstName", "Ana",
+                            "lastName", "Macuácua"))).expectStatus().isBadRequest();
+        }
+        get(ana, "/organization").expectBody().jsonPath("$.timeZone").isEqualTo("Africa/Maputo");
+        patch(ana, "/organization", Map.of("timeZone", "UTC")).expectStatus().isOk();
+    }
+
     @Test
     void aPersonInSeveralOrganizationsChoosesOne() {
         var first = newOrganization();

@@ -16,8 +16,4 @@ public record Erasure(UUID id, UUID entityId, Instant from, Instant to, List<Sou
 
     public record SourcePeriod(UUID sourceId, String externalId, Instant from, Instant to) {
     }
-
-    public boolean covers(Instant moment) {
-        return !moment.isBefore(from) && moment.isBefore(to);
-    }
 }

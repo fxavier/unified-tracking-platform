@@ -60,10 +60,6 @@ class TenantFilter extends OncePerRequestFilter {
             organizationId = selectedOrganization(request, jwt, userId);
             person = TokenClaims.organizations(jwt).contains(organizationId) ? member(organizationId, userId)
                     : supporter(organizationId, userId, request);
-            if (organizations.isSuspended(organizationId)) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                        "This organization is suspended because of a missing payment. Contact UTP to restore access.");
-            }
         } catch (ResponseStatusException e) {
             errors.resolveException(request, response, null, e);
             return;
@@ -95,9 +91,11 @@ class TenantFilter extends OncePerRequestFilter {
     }
 
     private CurrentMember member(UUID organizationId, UUID userId) {
-        return organizations.membership(organizationId, userId)
+        var member = organizations.membership(organizationId, userId)
                 .map(membership -> new CurrentMember(userId, membership.role().permissions(), membership.allEntities()))
                 .orElseThrow(TenantFilter::notAMember);
+        requireNotSuspended(organizationId);
+        return member;
     }
 
     /** The only way into an organization that the token does not name (ADR-0020). */
@@ -106,9 +104,18 @@ class TenantFilter extends OncePerRequestFilter {
             if (support.until().isEmpty()) {
                 throw notAMember();
             }
+            // First, because a refused request is not a view.
+            requireNotSuspended(organizationId);
             support.view(userId, request.getMethod(), request.getServletPath());
         });
         return new CurrentMember(userId, SupportAccess.PERMISSIONS, true);
+    }
+
+    private void requireNotSuspended(UUID organizationId) {
+        if (organizations.isSuspended(organizationId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "This organization is suspended because of a missing payment. Contact UTP to restore access.");
+        }
     }
 
     private static ResponseStatusException notAMember() {
