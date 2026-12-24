@@ -46,7 +46,7 @@ Tests, in the order of the criteria, in `InvitationTests` unless stated:
 
 Decisions: 7 days, also for the link that sets a password, which lasted 12 hours before. A person without an account is shown as invited until they open the link, because showing them as a member at once would tell that they had none. Names that Keycloak refuses are now refused with a 400 for everyone. An organization has no members until its first administrator accepts.
 
-Limits: how long an answer takes may still tell whether an account exists. Nothing limits how often someone is invited. People who were added before this change stay members. The screens were built but not seen in a browser.
+Limits: how long an answer takes may still tell whether an account exists. Nothing limits how often someone is invited. People who were added before this change stay members.
 
 Full backend run on 2026-12-24: 185 tests, no failures. The web app builds.
 
@@ -60,3 +60,7 @@ People cannot change their own email or username in Keycloak with our realm file
 Limits added: Keycloak logs the link with its key when someone mistypes the new password. Only the invited person can use it. An account made for an invitation stays in Keycloak after refusal, withdrawal or expiry.
 
 Full backend run after these changes: 189 tests, no failures. The web app builds.
+
+2026-12-24: The orchestrator tried the flows in a browser with the real Keycloak, the invitation and member pages also at 390 px: a new person joins from the password link without a question; someone with an account is asked, also when signed out or with a made-up key; refusal, which neither the list nor the log attributes to anyone; withdrawal; and staff inviting another first administrator, who is asked for a second factor.
+
+Open, minor: if signing in fails after an invitation link was followed, "Tentar novamente" forgets the invitation, and the person has to open the email again.
