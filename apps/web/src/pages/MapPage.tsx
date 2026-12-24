@@ -9,6 +9,7 @@ import { type Entity, useEntities } from './FleetPage'
 type LatestPosition = {
   entityId: string
   recordedAt: string
+  lastReportedAt: string
   latitude: number
   longitude: number
   speedKmh: number | null
@@ -16,7 +17,7 @@ type LatestPosition = {
   batteryPercentage: number | null
   ignition: boolean | null
 }
-type Located = LatestPosition & { entity: Entity; ageSeconds: number; stale: boolean }
+type Located = LatestPosition & { entity: Entity; ageSeconds: number; stale: boolean; reportAgeSeconds: number }
 
 const STALE_AFTER_SECONDS = 10 * 60
 
@@ -60,8 +61,9 @@ function useLocated() {
 
   const located: Located[] = (latest.data?.positions ?? []).flatMap((position) => {
     const entity = entities.data?.find(({ id }) => id === position.entityId)
-    const ageSeconds = Math.max(0, (Date.parse(latest.data!.now) + sinceAnswer - Date.parse(position.recordedAt)) / 1000)
-    return entity && entity.status !== 'ARCHIVED' ? [{ ...position, entity, ageSeconds, stale: ageSeconds > STALE_AFTER_SECONDS }] : []
+    const age = (time: string) => Math.max(0, (Date.parse(latest.data!.now) + sinceAnswer - Date.parse(time)) / 1000)
+    const ageSeconds = age(position.recordedAt)
+    return entity && entity.status !== 'ARCHIVED' ? [{ ...position, entity, ageSeconds, stale: ageSeconds > STALE_AFTER_SECONDS, reportAgeSeconds: age(position.lastReportedAt) }] : []
   })
   return { located, loaded: latest.isSuccess && entities.isSuccess, error: latest.error ?? entities.error }
 }
@@ -96,6 +98,9 @@ export function MapPage() {
               <td title={formatTime(position.recordedAt, timeZone)}>
                 {formatAge(position.ageSeconds)}
                 {position.stale && <strong> (desatualizada)</strong>}
+                {position.ageSeconds - position.reportAgeSeconds > STALE_AFTER_SECONDS && (
+                  <div>Última comunicação: {formatAge(position.reportAgeSeconds)}</div>
+                )}
               </td>
               <td>{position.speedKmh !== null && `${Math.round(position.speedKmh)} km/h`}</td>
               <td>{position.heading !== null && `${Math.round(position.heading)}°`}</td>

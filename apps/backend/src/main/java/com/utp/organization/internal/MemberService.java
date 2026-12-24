@@ -15,7 +15,6 @@ import com.utp.organization.internal.MemberController.MemberChanges;
 import com.utp.organization.internal.MemberController.MemberView;
 import com.utp.organization.internal.MemberController.NewMember;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -28,11 +27,13 @@ class MemberService {
     private final IdentityProvider identities;
     private final Audit audit;
     private final TransactionTemplate transaction;
-    private final JdbcClient jdbc;
+    private final OrganizationRepository organizations;
+    private final Invitations invitations;
 
     MemberService(MemberRepository members, IdentityProvider identities, Audit audit, TransactionTemplate transaction,
-            JdbcClient jdbc) {
-        this.jdbc = jdbc;
+            OrganizationRepository organizations, Invitations invitations) {
+        this.organizations = organizations;
+        this.invitations = invitations;
         this.members = members;
         this.identities = identities;
         this.audit = audit;
@@ -42,39 +43,36 @@ class MemberService {
     List<MemberView> all() {
         var people = identities.members(Tenant.id()).stream()
                 .collect(Collectors.toMap(IdentityProvider.Person::id, Function.identity()));
-        return transaction.execute(status -> members.findAll()).stream().map(member -> {
-            var person = people.get(member.getUserId());
-            return new MemberView(member.getUserId(), person == null ? "" : person.name(),
-                    person == null ? "" : person.email(), member.getRole(), member.isAllEntities(),
-                    member.wantsAlertEmails());
-        }).toList();
+        return transaction.execute(status -> members.findAll()).stream()
+                .map(member -> view(member, people.get(member.getUserId()))).toList();
+    }
+
+    /** @param person null for someone invited, and for a member whom Keycloak does not know */
+    private static MemberView view(Member member, IdentityProvider.Person person) {
+        var name = member.isInvited() ? member.getInvitedName() : person == null ? "" : person.name();
+        var email = member.isInvited() ? member.getInvitedEmail() : person == null ? "" : person.email();
+        return new MemberView(member.getUserId(), name, email, member.getRole(), member.isAllEntities(),
+                member.wantsAlertEmails(), member.getInvitedUntil());
     }
 
     MemberView add(NewMember request) {
-        var userId = identities.addToOrganization(Tenant.id(), request.email(), request.firstName(), request.lastName());
-        if (request.role() == Role.ADMIN) {
-            identities.requireSecondFactor(userId);
-        }
-        var allEntities = request.allEntities() || request.role() == Role.ADMIN;
-        transaction.executeWithoutResult(status -> {
-            var key = new Member.Key(Tenant.id(), userId);
-            if (members.existsById(key)) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Already a member");
-            }
-            members.saveAndFlush(new Member(Tenant.id(), userId, request.role(), allEntities));
-            record("MEMBER_ADDED");
-        });
-        return new MemberView(userId, request.firstName() + " " + request.lastName(), request.email(), request.role(), allEntities,
-                request.role().wantsAlertEmails(null));
+        var organization = transaction.execute(status -> organizations.findById(Tenant.id()).orElseThrow().toView());
+        var invitation = invitations.send(organization.name(), request.email(), request.firstName(), request.lastName(),
+                request.role(), request.allEntities());
+        return view(transaction.execute(status -> {
+            var member = invitations.save(invitation);
+            record("MEMBER_INVITED");
+            return member;
+        }), null);
     }
 
     void change(UUID userId, MemberChanges changes) {
-        if (changes.role() == Role.ADMIN) {
-            find(userId);
+        // Of someone invited it is required when they accept.
+        if (changes.role() == Role.ADMIN && !find(userId).isInvited()) {
             identities.requireSecondFactor(userId);
         }
         transaction.executeWithoutResult(status -> {
-            lockOrganization();
+            invitations.lockOrganization();
             var member = find(userId);
             if (changes.role() != null && changes.role() != Role.ADMIN) {
                 requireAnotherAdministrator(member);
@@ -99,24 +97,16 @@ class MemberService {
     }
 
     void remove(UUID userId) {
-        transaction.executeWithoutResult(status -> {
-            lockOrganization();
+        var person = transaction.execute(status -> {
+            invitations.lockOrganization();
             var member = find(userId);
             requireAnotherAdministrator(member);
             members.delete(member);
-            record("MEMBER_REMOVED");
+            record(member.isInvited() ? "INVITATION_WITHDRAWN" : "MEMBER_REMOVED");
+            return member.isInvited() ? member.getInvitedPersonId() : userId;
         });
         // Access already ended with the row above. This only tidies what Keycloak asserts.
-        identities.removeFromOrganization(Tenant.id(), userId);
-    }
-
-    /**
-     * Taken before a member is read, so that changes and removals run one after another: two at once can neither
-     * leave no administrator nor combine into what neither asked for. One lock for all of them cannot deadlock, and
-     * this strength lets rows that refer to the organization be added meanwhile.
-     */
-    private void lockOrganization() {
-        jdbc.sql("SELECT id FROM organization WHERE id = ? FOR NO KEY UPDATE").param(Tenant.id()).query(UUID.class).single();
+        identities.removeFromOrganization(Tenant.id(), person);
     }
 
     private Member find(UUID userId) {
@@ -125,7 +115,8 @@ class MemberService {
     }
 
     private void requireAnotherAdministrator(Member member) {
-        if (member.getRole() == Role.ADMIN && members.findByRole(Role.ADMIN).size() == 1) {
+        if (!member.isInvited() && member.getRole() == Role.ADMIN
+                && members.findByRoleAndInvitedUntilIsNull(Role.ADMIN).size() == 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An organization needs at least one administrator");
         }
     }

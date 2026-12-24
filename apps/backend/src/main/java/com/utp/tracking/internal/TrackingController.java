@@ -24,7 +24,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/tracking")
 class TrackingController {
 
-    record LatestPosition(UUID entityId, Instant recordedAt, double latitude, double longitude, Float accuracyMeters,
+    /** @param lastReportedAt when the tracker last reported, which it may have done since without knowing where it was */
+    record LatestPosition(UUID entityId, Instant recordedAt, Instant lastReportedAt, double latitude, double longitude, Float accuracyMeters,
             Float speedKmh, Float heading, Integer batteryPercentage, Boolean ignition) {
     }
 
@@ -56,7 +57,7 @@ class TrackingController {
     @Transactional(readOnly = true)
     public Latest latest() {
         return new Latest(clock.instant(), jdbc.sql("""
-                        SELECT entity_id, recorded_at, ST_Y(location::geometry) AS latitude, ST_X(location::geometry) AS longitude,
+                        SELECT entity_id, recorded_at, last_received_at AS last_reported_at, ST_Y(location::geometry) AS latitude, ST_X(location::geometry) AS longitude,
                                accuracy_meters, speed_kmh, heading, battery_percentage, ignition
                         FROM latest_position WHERE entity_id = ANY(?)
                         """)

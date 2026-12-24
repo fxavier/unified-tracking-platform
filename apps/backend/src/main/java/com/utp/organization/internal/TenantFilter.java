@@ -45,7 +45,8 @@ class TenantFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         var path = request.getServletPath();
         return !path.startsWith("/api/v1/") || path.startsWith("/api/v1/platform/")
-                || path.startsWith("/api/v1/downloads/") || path.equals("/api/v1/me");
+                || path.startsWith("/api/v1/downloads/") || path.startsWith("/api/v1/invitations/")
+                || path.equals("/api/v1/me");
     }
 
     @Override
@@ -142,7 +143,8 @@ class TenantFilter extends OncePerRequestFilter {
         }
         if (!mine.contains(requested) && !TokenClaims.isPlatformAdministrator(jwt)) {
             // Recorded in the person's own organization, whose administrator can act on it.
-            mine.stream().findFirst().ifPresent(own -> Tenant.runAs(own,
+            // One that has only invited them must not learn who they are.
+            mine.stream().filter(own -> organizations.membership(own, userId).isPresent()).findFirst().ifPresent(own -> Tenant.runAs(own,
                     () -> audit.record(own, userId, "ORGANIZATION_ACCESS_REFUSED")));
             throw notAMember();
         }

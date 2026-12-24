@@ -30,6 +30,7 @@ class OrganizationService {
     }
 
     private final SupportAccess support;
+    private final Invitations invitations;
     private final OrganizationRepository organizations;
     private final MemberRepository members;
     private final IdentityProvider identities;
@@ -39,10 +40,11 @@ class OrganizationService {
     private final Clock clock;
     private final ReentrantLock renaming = new ReentrantLock();
 
-    OrganizationService(SupportAccess support, OrganizationRepository organizations, MemberRepository members, IdentityProvider identities,
+    OrganizationService(SupportAccess support, Invitations invitations, OrganizationRepository organizations, MemberRepository members, IdentityProvider identities,
             Audit audit, TransactionTemplate transaction, JdbcClient jdbc, Clock clock) {
         this.jdbc = jdbc;
         this.support = support;
+        this.invitations = invitations;
         this.organizations = organizations;
         this.members = members;
         this.identities = identities;
@@ -54,14 +56,15 @@ class OrganizationService {
     OrganizationView create(UUID actor, String name, ZoneId timeZone, String email, String firstName, String lastName) {
         var id = identities.createOrganization(name);
         try {
-            var admin = identities.addToOrganization(id, email, firstName, lastName);
-            identities.requireSecondFactor(admin);
-            return Tenant.callAs(id, () -> transaction.execute(status -> {
-                var organization = organizations.saveAndFlush(new Organization(id, name, timeZone, clock.instant()));
-                members.save(new Member(id, admin, Role.ADMIN, true));
-                audit.record(id, actor, "ORGANIZATION_CREATED");
-                return organization.toView();
-            }));
+            return Tenant.callAs(id, () -> {
+                var invitation = invitations.send(name, email, firstName, lastName, Role.ADMIN, true);
+                return transaction.execute(status -> {
+                    var organization = organizations.saveAndFlush(new Organization(id, name, timeZone, clock.instant()));
+                    invitations.save(invitation);
+                    audit.record(id, actor, "ORGANIZATION_CREATED");
+                    return organization.toView();
+                });
+            });
         } catch (RuntimeException e) {
             // The two systems share no transaction, so undo the first step by hand.
             identities.deleteOrganization(id);
@@ -69,11 +72,42 @@ class OrganizationService {
         }
     }
 
+    /**
+     * Invites someone else, or the same person again, as the first administrator. Once an organization has members, only
+     * these decide who joins (ADR-0020).
+     */
+    void inviteAdministrator(UUID actor, UUID id, String email, String firstName, String lastName) {
+        Tenant.runAs(id, () -> {
+            var name = transaction.execute(status -> {
+                requireNoMembers();
+                return organizations.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND)).toView().name();
+            });
+            var invitation = invitations.send(name, email, firstName, lastName, Role.ADMIN, true);
+            var replaced = transaction.execute(status -> {
+                invitations.lockOrganization();
+                requireNoMembers();
+                var others = members.findByInvitedUntilIsNotNull().stream()
+                        .filter(member -> !member.getInvitedPersonId().equals(invitation.personId())).toList();
+                members.deleteAll(others);
+                invitations.save(invitation);
+                audit.record(id, actor, "MEMBER_INVITED");
+                return others.stream().map(Member::getInvitedPersonId).toList();
+            });
+            replaced.forEach(person -> identities.removeFromOrganization(id, person));
+        });
+    }
+
+    private void requireNoMembers() {
+        if (members.countByInvitedUntilIsNull() > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The organization has members already");
+        }
+    }
+
     // ponytail: a few queries for each organization. Keep the count on the organization when there are hundreds.
     List<PlatformView> all() {
         return everyOrganization().stream().map(organization -> Tenant.callAs(organization.id(), () -> new PlatformView(
                 organization.id(), organization.name(), organization.timeZone(), organization.status(),
-                transaction.execute(status -> members.count())))).toList();
+                transaction.execute(status -> members.countByInvitedUntilIsNull())))).toList();
     }
 
     /** Those that UTP's staff may look at now. */

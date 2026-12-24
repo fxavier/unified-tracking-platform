@@ -1,9 +1,12 @@
 package com.utp.organization.internal;
 
+import static com.utp.organization.IdentityProvider.PERSON_NAME;
+
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import com.utp.organization.Role;
 import jakarta.validation.Valid;
@@ -25,6 +28,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -36,7 +40,8 @@ class OrganizationController {
     record NewOrganization(@NotBlank @Size(max = 200) String name, ZoneId timeZone, @NotNull @Valid Administrator administrator) {
     }
 
-    record Administrator(@NotBlank @Email String email, @NotBlank String firstName, @NotBlank String lastName) {
+    record Administrator(@NotBlank @Email @Size(max = 255) String email, @NotBlank @Pattern(regexp = PERSON_NAME) String firstName,
+            @NotBlank @Pattern(regexp = PERSON_NAME) String lastName) {
     }
 
     record OrganizationChanges(@Pattern(regexp = ".*\\S.*") @Size(max = 200) String name, ZoneId timeZone,
@@ -44,7 +49,7 @@ class OrganizationController {
     }
 
     record Me(String name, boolean platformAdministrator, List<MyOrganization> organizations,
-            List<MyOrganization> supported) {
+            List<MyOrganization> supported, List<Invitations.View> invitations) {
     }
 
     /** @param role null for an organization that is only being supported */
@@ -52,14 +57,20 @@ class OrganizationController {
     }
 
     private final OrganizationService service;
+    private final Invitations invitations;
 
-    OrganizationController(OrganizationService service) {
+    OrganizationController(OrganizationService service, Invitations invitations) {
         this.service = service;
+        this.invitations = invitations;
     }
 
+    /**
+     * @param invitation the organization whose invitation the person followed. The token does not name it, and UTP cannot
+     *                   look for a person in all organizations.
+     */
     @GetMapping("/me")
     @PreAuthorize("isAuthenticated()")
-    Me me(@AuthenticationPrincipal Jwt jwt) {
+    Me me(@AuthenticationPrincipal Jwt jwt, @RequestParam(required = false) UUID invitation) {
         var userId = UUID.fromString(jwt.getSubject());
         var mine = TokenClaims.organizations(jwt).stream()
                 .flatMap(id -> service.membership(id, userId).stream())
@@ -72,7 +83,9 @@ class OrganizationController {
                 .map(organization -> new MyOrganization(organization.id(), organization.name(), organization.timeZone(),
                         organization.status(), null, SupportAccess.PERMISSIONS))
                 .toList();
-        return new Me(jwt.getClaimAsString("name"), staff, mine, supported);
+        var invited = Stream.concat(Stream.ofNullable(invitation), TokenClaims.organizations(jwt).stream()).distinct()
+                .flatMap(id -> invitations.find(id, userId).stream()).toList();
+        return new Me(jwt.getClaimAsString("name"), staff, mine, supported, invited);
     }
 
     @GetMapping("/platform/organizations")
@@ -89,6 +102,13 @@ class OrganizationController {
         return service.create(UUID.fromString(jwt.getSubject()), request.name(),
                 request.timeZone() == null ? ZoneId.of("Africa/Maputo") : region(request.timeZone()),
                 admin.email(), admin.firstName(), admin.lastName());
+    }
+
+    @PostMapping("/platform/organizations/{id}/administrator")
+    @PreAuthorize("hasRole('PLATFORM_ADMIN')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void inviteAdministrator(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id, @Valid @RequestBody Administrator admin) {
+        service.inviteAdministrator(UUID.fromString(jwt.getSubject()), id, admin.email(), admin.firstName(), admin.lastName());
     }
 
     @PostMapping("/platform/organizations/{id}/suspension")

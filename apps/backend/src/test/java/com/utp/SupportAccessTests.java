@@ -94,7 +94,8 @@ class SupportAccessTests extends HttpTest {
         send(admin, HttpMethod.DELETE, "/support-access", null).expectStatus().isNoContent();
 
         assertThat(HttpTest.<List<String>>read(get(admin, "/audit-events"), "$.items[*].action"))
-                .containsExactly("SUPPORT_ACCESS_ENDED", "ALERTS_VIEWED", "SUPPORT_ACCESS_GRANTED", "MEMBER_ADDED", "ORGANIZATION_CREATED");
+                .containsExactly("SUPPORT_ACCESS_ENDED", "ALERTS_VIEWED", "SUPPORT_ACCESS_GRANTED", "INVITATION_ACCEPTED", "MEMBER_INVITED",
+                        "INVITATION_ACCEPTED", "ORGANIZATION_CREATED");
     }
 
     @Test
@@ -135,7 +136,8 @@ class SupportAccessTests extends HttpTest {
         asPlatformAdministrator(HttpMethod.DELETE, "/platform/organizations/" + admin.organizationId() + "/suspension", null)
                 .expectStatus().isNoContent();
         assertThat(HttpTest.<List<String>>read(get(admin, "/audit-events"), "$.items[*].action")).as("nothing was seen")
-                .containsExactly("ORGANIZATION_REACTIVATED", "ORGANIZATION_SUSPENDED", "SUPPORT_ACCESS_GRANTED", "ORGANIZATION_CREATED");
+                .containsExactly("ORGANIZATION_REACTIVATED", "ORGANIZATION_SUSPENDED", "SUPPORT_ACCESS_GRANTED", "INVITATION_ACCEPTED",
+                        "ORGANIZATION_CREATED");
     }
 
     private List<String> views(Tracked truck) {

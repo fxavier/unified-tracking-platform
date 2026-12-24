@@ -11,7 +11,20 @@ export type Organization = {
   permissions: string[]
 }
 export type Role = 'ADMIN' | 'MANAGER' | 'OPERATOR' | 'VIEWER'
-export type Me = { name: string; platformAdministrator: boolean; organizations: Organization[]; supported: Organization[] }
+export type Invitation = { organizationId: string; organizationName: string; role: Role }
+export type Me = {
+  name: string
+  platformAdministrator: boolean
+  organizations: Organization[]
+  supported: Organization[]
+  invitations: Invitation[]
+}
+export const roles: Record<Role, string> = {
+  ADMIN: 'Administrador',
+  MANAGER: 'Gestor',
+  OPERATOR: 'Operador',
+  VIEWER: 'Leitor',
+}
 export type Page<T> = { items: T[]; next: string | null }
 
 export class ApiError extends Error {

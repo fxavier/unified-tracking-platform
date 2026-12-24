@@ -1,18 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { fromLocalInput, type Role, toLocalInput, useApi, useOrganization } from '../api'
+import { formatTime, fromLocalInput, type Role, roles, toLocalInput, useApi, useOrganization } from '../api'
 import { Button, Card, Checkbox, ErrorMessage, formValues, Input, Select, Table } from '../ui'
 import { useEntities } from './FleetPage'
 
-export type Member = { userId: string; name: string; email: string; role: Role; allEntities: boolean; alertEmails: boolean }
+export type Member = {
+  userId: string
+  name: string
+  email: string
+  role: Role
+  allEntities: boolean
+  alertEmails: boolean
+  /** null for a member; someone invited shows what the administrator typed */
+  invitedUntil: string | null
+}
 type Access = { entityId: string; expiresAt: string | null }
 
-const roles: Record<Role, string> = {
-  ADMIN: 'Administrador',
-  MANAGER: 'Gestor',
-  OPERATOR: 'Operador',
-  VIEWER: 'Leitor',
-}
 /** What the server does for a member who has chosen nothing. */
 const getsEmailsByDefault = (role: Role) => role === 'ADMIN' || role === 'MANAGER'
 const roleOptions = Object.entries(roles).map(([value, label]) => (
@@ -30,7 +33,7 @@ export function useMembers() {
 export function MembersPage() {
   const api = useApi()
   const queries = useQueryClient()
-  const { id } = useOrganization()
+  const { id, timeZone } = useOrganization()
   const [editing, setEditing] = useState<Member>()
   const members = useMembers()
   const refresh = () => queries.invalidateQueries({ queryKey: [id] })
@@ -50,7 +53,16 @@ export function MembersPage() {
         <Table headers={['Nome', 'Email', 'Função', 'Acesso', 'Alertas por email', '']}>
           {members.data?.map((member) => (
             <tr key={member.userId}>
-              <td>{member.name}</td>
+              <td>
+                {member.name}
+                {member.invitedUntil && (
+                  <span className="block text-xs text-slate-600">
+                    {Date.parse(member.invitedUntil) > Date.now()
+                      ? `Convite por aceitar, até ${formatTime(member.invitedUntil, timeZone)}`
+                      : 'O convite expirou. Convide de novo para o reenviar.'}
+                  </span>
+                )}
+              </td>
               <td>{member.email}</td>
               <td>{roles[member.role]}</td>
               <td>{member.allEntities ? 'Toda a frota' : 'Limitado'}</td>
@@ -59,8 +71,13 @@ export function MembersPage() {
                 <Button secondary onClick={() => setEditing(member)}>
                   Editar
                 </Button>
-                <Button secondary onClick={() => confirm(`Remover ${member.name}?`) && remove.mutate(member.userId)}>
-                  Remover
+                <Button
+                  secondary
+                  onClick={() =>
+                    confirm(member.invitedUntil ? `Retirar o convite a ${member.name}?` : `Remover ${member.name}?`) && remove.mutate(member.userId)
+                  }
+                >
+                  {member.invitedUntil ? 'Retirar convite' : 'Remover'}
                 </Button>
               </td>
             </tr>
@@ -90,7 +107,7 @@ export function MembersPage() {
             <Button type="submit" disabled={add.isPending}>
               Convidar
             </Button>
-            {add.isSuccess && <p role="status">Membro adicionado. Recebe um convite por email se ainda não tiver conta.</p>}
+            {add.isSuccess && <p role="status">Convite enviado por email. A pessoa passa a ser membro quando o aceitar.</p>}
             <ErrorMessage error={add.error} />
           </form>
         </Card>

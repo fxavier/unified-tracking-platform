@@ -139,11 +139,11 @@ class RetentionTests extends HttpTest {
         Integer deleted = Tenant.callAs(admin.organizationId(), () -> transaction.execute(status ->
                 app.sql("SELECT delete_expired_audit_events(100)").query(Integer.class).single()));
         assertThat(deleted).isEqualTo(1);
-        assertThat(actions(admin)).containsExactly("ORGANIZATION_CREATED", "RECENT");
-        assertThat(actions(other)).containsExactly("ORGANIZATION_CREATED", "RECENT", "OLD");
+        assertThat(actions(admin)).containsExactly("INVITATION_ACCEPTED", "ORGANIZATION_CREATED", "RECENT");
+        assertThat(actions(other)).containsExactly("INVITATION_ACCEPTED", "ORGANIZATION_CREATED", "RECENT", "OLD");
         clock.advance(Duration.ofDays(1));
         delete();
-        assertThat(actions(other)).containsExactly("ORGANIZATION_CREATED", "RECENT");
+        assertThat(actions(other)).containsExactly("INVITATION_ACCEPTED", "ORGANIZATION_CREATED", "RECENT");
         assertThatThrownBy(() -> Tenant.callAs(admin.organizationId(), () -> transaction.execute(status ->
                 app.sql("DELETE FROM audit_event").update()))).rootCause().hasMessageContaining("permission denied");
     }

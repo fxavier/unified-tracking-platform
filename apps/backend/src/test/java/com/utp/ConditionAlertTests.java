@@ -12,6 +12,8 @@ import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpMethod;
 
 class ConditionAlertTests extends HttpTest {
@@ -75,6 +77,130 @@ class ConditionAlertTests extends HttpTest {
         silence(Duration.ofHours(3));
         assertThat(alerts(admin)).hasSize(2).first().satisfies(alert ->
                 assertThat(alert).containsEntry("endedAt", null).containsEntry("acknowledgedAt", null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aTrackerThatReportsWithoutAFixIsNotOffline(boolean valid) {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var fix = now().truncatedTo(ChronoUnit.SECONDS);
+        report(truck, fix, Map.of("ignition", true));
+        for (int i = 0; i < 3; i++) {
+            silence(Duration.ofMinutes(100));
+            assertThat(alerts(admin)).isEmpty();
+            repeat(truck, fix, valid);
+        }
+        var lastReport = now();
+        silence(Duration.ofMinutes(119));
+        assertThat(alerts(admin)).isEmpty();
+        silence(Duration.ofMinutes(2));
+        assertThat(alerts(admin)).singleElement().satisfies(alert ->
+                assertThat(Instant.parse((String) alert.get("occurredAt"))).isBetween(lastReport.plusSeconds(7190), lastReport.plusSeconds(7210)));
+
+        repeat(truck, fix, valid);
+        assertThat(Instant.parse((String) alerts(admin).getFirst().get("endedAt"))).isBetween(now().minusSeconds(10), now());
+        assertThat(HttpTest.<List<Map<String, Object>>>read(get(admin, "/tracking/latest"), "$.positions")).singleElement().satisfies(position -> {
+            assertThat(Instant.parse((String) position.get("recordedAt"))).as("the place stays as old as it is").isEqualTo(fix);
+            assertThat(Instant.parse((String) position.get("lastReportedAt"))).isBetween(now().minusSeconds(10), now());
+        });
+        assertThat(HttpTest.<List<?>>read(history(admin, truck.entityId(), fix.minusSeconds(60), now(), "OPERATIONS"), "$")).hasSize(1);
+    }
+
+    @Test
+    void aReportWithoutAFixCountsForWhateverCarriesTheTrackerNow() {
+        var admin = newOrganization();
+        var before = trackedVehicle(admin);
+        var after = trackedVehicle(admin);
+        var fix = now();
+        report(before, fix, Map.of("ignition", true));
+        report(after, fix, Map.of("ignition", true));
+        // The tracker of one vehicle moves to the other, inside a garage.
+        clock.advance(Duration.ofMinutes(10));
+        for (var tracker : List.of(before, after)) {
+            var assignments = "/sources/" + tracker.sourceId() + "/assignments";
+            post(admin, assignments + "/" + read(get(admin, assignments), "$[0].id") + "/end", Map.of("to", now().toString()))
+                    .expectStatus().isNoContent();
+        }
+        assign(admin, before.sourceId(), after.entityId(), now().toString()).expectStatus().isCreated();
+        silence(Duration.ofMinutes(100));
+        repeat(before, fix, true);
+        silence(Duration.ofMinutes(100));
+        assertThat(alerts(admin)).isEmpty();
+        silence(Duration.ofMinutes(21));
+        assertThat(alerts(admin)).extracting(alert -> alert.get("entityId")).containsExactly(after.entityId());
+    }
+
+    @Test
+    void aReportThatWasDelayedOnItsWayEndsTheAlertIfItWasInTime() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var fix = now();
+        report(truck, fix, Map.of("ignition", true));
+        silence(Duration.ofMinutes(121));
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNull());
+        report(truck.imei(), fix, -25.9, 32.6, Map.of("serverTime", fix.plus(Duration.ofMinutes(119)).toString())).expectStatus().isNoContent();
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNotNull());
+        silence(Duration.ofMinutes(117));
+        assertThat(alerts(admin)).hasSize(1);
+        silence(Duration.ofMinutes(2));
+        assertThat(alerts(admin)).hasSize(2);
+    }
+
+    @Test
+    void delayedReportsThatArriveOneByOneEndTheAlertOnceTheSilenceIsShortEnough() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var fix = now();
+        report(truck, fix, Map.of("ignition", true));
+        silence(Duration.ofMinutes(131));
+        delayed(truck, fix, fix.plus(Duration.ofMinutes(10)), true);
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).as("silent for 121 minutes").isNull());
+        clock.advance(Duration.ofMinutes(4));
+        delayed(truck, fix, fix.plus(Duration.ofMinutes(20)), true);
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).as("silent for 115").isNotNull());
+    }
+
+    @Test
+    void aDelayedReportThatTheIgnitionIsOffAllowsTheLongerSilence() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var fix = now();
+        report(truck, fix, Map.of("ignition", true));
+        silence(Duration.ofMinutes(200));
+        assertThat(alerts(admin)).hasSize(1);
+        delayed(truck, fix.plusSeconds(60), fix.plusSeconds(60), false);
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNotNull());
+    }
+
+    @Test
+    void aMissedReportDoesNotRaiseASecondAlertWhenTheSilenceCountsFromTheAssignment() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var fix = now();
+        report(truck, fix, Map.of("ignition", true));
+        post(admin, "/sources/" + truck.sourceId() + "/revoke", null).expectStatus().isNoContent();
+        clock.advance(Duration.ofHours(5));
+        var assigned = now();
+        var imei = imei();
+        String other = read(post(admin, "/sources", Map.of("externalId", imei)).expectStatus().isCreated(), "$.id");
+        assign(admin, other, truck.entityId(), assigned.toString()).expectStatus().isCreated();
+        silence(Duration.ofMinutes(180));
+        assertThat(alerts(admin)).hasSize(1);
+        delayed(new Tracked(truck.entityId(), other, imei), fix, assigned.plus(Duration.ofMinutes(10)), true);
+        runJob("ConditionMonitor.checkForSilence");
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNull());
+    }
+
+    /** Traccar received it at the given time, but UTP only now. */
+    private void delayed(Tracked truck, Instant fix, Instant received, boolean ignition) {
+        report(truck.imei(), fix, -25.9, 32.6, Map.of("serverTime", received.toString(), "attributes", Map.of("ignition", ignition)))
+                .expectStatus().isNoContent();
+    }
+
+    /** Traccar 6.16 sends the last known place and time again when the tracker does not know where it is. See TraccarTests. */
+    private void repeat(Tracked truck, Instant fix, boolean valid) {
+        report(truck.imei(), fix, -25.9, 32.6, Map.of("valid", valid, "attributes", Map.of("ignition", true))).expectStatus().isNoContent();
     }
 
     @Test

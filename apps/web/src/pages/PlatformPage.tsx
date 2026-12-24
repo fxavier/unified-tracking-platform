@@ -13,6 +13,7 @@ export function PlatformPage() {
     queryFn: () => api<PlatformOrganization[]>('/platform/organizations'),
   })
   const [chosen, setChosen] = useState<PlatformOrganization>()
+  const [inviting, setInviting] = useState<PlatformOrganization>()
   const suspend = useMutation({
     mutationFn: ({ id, status }: PlatformOrganization) =>
       api(`/platform/organizations/${id}/suspension`, { method: status === 'ACTIVE' ? 'POST' : 'DELETE' }),
@@ -36,6 +37,11 @@ export function PlatformPage() {
                 <Button secondary onClick={() => setChosen(organization)}>
                   Rastreadores
                 </Button>
+                {organization.memberCount === 0 && (
+                  <Button secondary onClick={() => setInviting(organization)}>
+                    Convidar administrador
+                  </Button>
+                )}
                 <Button
                   secondary
                   disabled={suspend.isPending}
@@ -54,6 +60,7 @@ export function PlatformPage() {
         <ErrorMessage error={organizations.error ?? suspend.error} />
       </Card>
       {chosen && <Trackers key={chosen.id} organization={chosen} />}
+      {inviting && <InviteAdministrator key={inviting.id} organization={inviting} />}
       <PrivacyRequest suspended={organizations.data?.filter(({ status }) => status === 'SUSPENDED') ?? []} />
       <Card title="Nova organização">
         <form
@@ -65,17 +72,52 @@ export function PlatformPage() {
           }}
         >
           <Input label="Nome da organização" name="name" required maxLength={200} />
-          <Input label="Email do administrador" name="email" type="email" required />
-          <Input label="Nome próprio" name="firstName" required />
-          <Input label="Apelido" name="lastName" required />
+          <AdministratorFields />
           <Button type="submit" disabled={create.isPending}>
             Criar
           </Button>
-          {create.isSuccess && <p role="status">Organização criada. O administrador recebeu um convite por email.</p>}
+          {create.isSuccess && <p role="status">Organização criada. O administrador recebeu um convite por email e entra quando o aceitar.</p>}
           <ErrorMessage error={create.error} />
         </form>
       </Card>
     </>
+  )
+}
+
+function AdministratorFields() {
+  return (
+    <>
+      <Input label="Email do administrador" name="email" type="email" required />
+      <Input label="Nome próprio" name="firstName" required />
+      <Input label="Apelido" name="lastName" required />
+    </>
+  )
+}
+
+function InviteAdministrator({ organization: { id, name } }: { organization: PlatformOrganization }) {
+  const api = useApi()
+  const invite = useMutation({
+    mutationFn: (administrator: Record<string, string>) =>
+      api(`/platform/organizations/${id}/administrator`, { method: 'POST', body: administrator }),
+  })
+  return (
+    <Card title={`Convidar o administrador de ${name}`}>
+      <p className="mb-3 text-sm">Ainda ninguém aceitou o convite desta organização. Um novo substitui o anterior.</p>
+      <form
+        className="max-w-md space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          invite.mutate(formValues(event.currentTarget))
+        }}
+      >
+        <AdministratorFields />
+        <Button type="submit" disabled={invite.isPending}>
+          Convidar
+        </Button>
+        {invite.isSuccess && <p role="status">Convite enviado por email.</p>}
+        <ErrorMessage error={invite.error} />
+      </form>
+    </Card>
   )
 }
 

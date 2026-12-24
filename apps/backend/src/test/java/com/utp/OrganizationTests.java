@@ -259,7 +259,7 @@ class OrganizationTests extends HttpTest {
         var second = UUID.fromString(read(asPlatformAdministrator(HttpMethod.POST, "/platform/organizations", Map.of(
                 "name", "Second " + UUID.randomUUID(), "timeZone", "Europe/Lisbon",
                 "administrator", Map.of("email", email, "firstName", "Ana", "lastName", "Macuácua"))), "$.id"));
-        var ana = signIn(email, second);
+        var ana = join(email, second);
 
         assertThat(HttpTest.<List<String>>read(get(ana, "/me"), "$.organizations[*].id"))
                 .containsExactlyInAnyOrder(first.organizationId().toString(), second.toString());
@@ -278,7 +278,7 @@ class OrganizationTests extends HttpTest {
         assertThat(HttpTest.<List<String>>read(get(ana, "/audit-events"), "$.items[*].action"))
                 .contains("ORGANIZATION_ACCESS_REFUSED");
         assertThat(HttpTest.<List<String>>read(get(other, "/audit-events"), "$.items[*].action"))
-                .containsExactly("ORGANIZATION_CREATED");
+                .containsExactly("INVITATION_ACCEPTED", "ORGANIZATION_CREATED");
     }
 
     // Keycloak may still assert membership for a few minutes after UTP has removed the person.
