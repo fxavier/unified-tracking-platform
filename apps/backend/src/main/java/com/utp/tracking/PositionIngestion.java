@@ -27,7 +27,6 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class PositionIngestion {
 
-    private static final Duration FUTURE_TOLERANCE = Duration.ofMinutes(5);
     private static final Duration MAXIMUM_AGE = Duration.ofDays(30);
 
     private final SourceDirectory sources;
@@ -142,7 +141,7 @@ public class PositionIngestion {
         if (!(Math.abs(position.latitude()) <= 90 && Math.abs(position.longitude()) <= 180)) {
             return "INVALID_COORDINATES";
         }
-        if (position.recordedAt().isAfter(now.plus(FUTURE_TOLERANCE))) {
+        if (position.recordedAt().isAfter(now.plus(SourceDirectory.CLOCK_TOLERANCE))) {
             return "IN_THE_FUTURE";
         }
         if (position.recordedAt().isBefore(now.minus(MAXIMUM_AGE))) {

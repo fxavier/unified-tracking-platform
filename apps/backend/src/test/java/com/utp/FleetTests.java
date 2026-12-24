@@ -3,6 +3,9 @@ package com.utp;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.temporal.ChronoUnit;
+import java.time.Instant;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -83,6 +86,61 @@ class FleetTests extends HttpTest {
         }
         assertThat(HttpTest.<List<String>>read(get(ana, "/sources/" + tracker + "/assignments"), "$[*].to"))
                 .hasSize(1).doesNotContainNull();
+    }
+
+    @Test
+    void endingAnAssignmentWaitsForARevocationAndDoesNotReopenIt() throws Exception {
+        var ana = newOrganization();
+        var truck = trackedVehicle(ana);
+        var assignments = "/sources/" + truck.sourceId() + "/assignments";
+        String assignment = read(get(ana, assignments), "$[0].id");
+        var later = clock.instant().plus(Duration.ofHours(1)).toString();
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            var ending = Tenant.callAs(ana.organizationId(), () -> transactions.execute(status -> {
+                jdbc.sql("SELECT id FROM tracking_source WHERE id = ? FOR NO KEY UPDATE").param(UUID.fromString(truck.sourceId()))
+                        .query(UUID.class).single();
+                jdbc.sql("UPDATE source_assignment SET valid_during = valid_during WHERE id = ?").param(UUID.fromString(assignment)).update();
+                var request = thread.submit(() -> post(ana, assignments + "/" + assignment + "/end", Map.of("to", later))
+                        .expectStatus().isEqualTo(409));
+                assertThatThrownBy(() -> request.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                // The revocation, at a moment after the request arrived.
+                jdbc.sql("UPDATE source_assignment SET valid_during = tstzrange(lower(valid_during), ?) WHERE id = ?")
+                        .params(Timestamp.from(clock.instant()), UUID.fromString(assignment)).update();
+                return request;
+            }));
+            ending.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(HttpTest.<List<String>>read(get(ana, assignments), "$[*].to").stream().map(Instant::parse))
+                .singleElement().matches(to -> to.isBefore(clock.instant()));
+    }
+
+    /** A new owner has the tracker only from the clock tolerance after the revocation, so its assignment is planned. */
+    @Test
+    void anAssignmentThatHasNotStartedIsGoneWhenTheTrackerIsRevoked() {
+        var previous = newOrganization();
+        var imei = imei();
+        String old = read(post(previous, "/sources", Map.of("externalId", imei)), "$.id");
+        var revoked = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+        post(previous, "/sources/" + old + "/revoke", null).expectStatus().isNoContent();
+
+        var next = newOrganization();
+        var truck = vehicle(next, "BBB-1");
+        String tracker = read(post(next, "/sources", Map.of("externalId", imei)).expectStatus().isCreated(), "$.id");
+        String assignment = read(assign(next, tracker, truck, null).expectStatus().isCreated(), "$.id");
+        var assignments = "/sources/" + tracker + "/assignments";
+        assertThat(Instant.parse(read(get(next, assignments), "$[0].from"))).isAfterOrEqualTo(revoked.plus(Duration.ofMinutes(5)));
+        post(next, assignments + "/" + assignment + "/end", Map.of()).expectStatus().isEqualTo(409);
+        post(newOrganization(), "/sources", Map.of("externalId", imei)).expectStatus().isEqualTo(409);
+
+        post(next, "/sources/" + tracker + "/revoke", null).expectStatus().isNoContent();
+        assertThat(HttpTest.<List<?>>read(get(next, assignments), "$")).isEmpty();
+
+        var third = newOrganization();
+        var van = vehicle(third, "CCC-1");
+        String last = read(post(third, "/sources", Map.of("externalId", imei)).expectStatus().isCreated(), "$.id");
+        assign(third, last, van, null).expectStatus().isCreated();
+        assertThat(Instant.parse(read(get(third, "/sources/" + last + "/assignments"), "$[0].from")))
+                .isAfterOrEqualTo(revoked.plus(Duration.ofMinutes(5)));
     }
 
     @Test
