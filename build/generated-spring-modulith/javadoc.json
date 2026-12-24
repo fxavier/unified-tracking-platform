@@ -1,0 +1,1 @@
+[{"name":"com.utp.integrations.internal.IngestSecurityConfiguration","comment":"Traccar proves itself with a shared secret, checked before the body is read."},{"name":"com.utp.integrations.internal.TraccarController","comment":"Receives positions from Traccar over the private network. The public proxy does not route to this path."}]

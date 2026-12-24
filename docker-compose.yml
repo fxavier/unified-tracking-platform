@@ -47,6 +47,17 @@ services:
       interval: 5s
       retries: 40
 
+  # Its own interface, for the pilot and for troubleshooting: http://localhost:8082
+  traccar:
+    image: traccar/traccar:6.16
+    volumes:
+      - ./infrastructure/docker/traccar/traccar.xml:/opt/traccar/conf/traccar.xml:ro
+      - traccar:/opt/traccar/data
+    ports:
+      - "127.0.0.1:8082:8082"
+      - "127.0.0.1:5027:5027" # Teltonika
+      - "127.0.0.1:5055:5055" # OsmAnd, convenient for simulating a tracker with curl
+
   backend:
     build: apps/backend
     environment:
@@ -56,6 +67,7 @@ services:
       UTP_ISSUER: http://localhost:8080/auth/realms/utp
       UTP_KEYCLOAK_URL: http://keycloak:8080/auth
       UTP_KEYCLOAK_CLIENT_SECRET: utp-backend
+      UTP_TRACCAR_SECRET: utp-traccar
     ports: ["127.0.0.1:8081:8080"]
     depends_on:
       db: { condition: service_healthy }
@@ -73,3 +85,4 @@ services:
 
 volumes:
   db:
+  traccar:

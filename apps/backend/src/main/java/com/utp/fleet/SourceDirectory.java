@@ -1,0 +1,36 @@
+package com.utp.fleet;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Answers which organization a source belongs to, and which tracked entity it was reporting for at a given moment. */
+@Component
+@Transactional(readOnly = true)
+public class SourceDirectory {
+
+    public record Source(UUID organizationId, UUID sourceId) {
+    }
+
+    private final JdbcClient jdbc;
+
+    SourceDirectory(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** The only lookup that works before the organization is known. */
+    public Optional<Source> find(String provider, String externalId) {
+        return jdbc.sql("SELECT organization_id, source_id FROM source_directory WHERE provider = ? AND external_id = ?")
+                .params(provider, externalId).query(Source.class).optional();
+    }
+
+    public Optional<UUID> entityAt(UUID sourceId, Instant moment) {
+        return jdbc.sql("SELECT entity_id FROM source_assignment WHERE source_id = ? AND valid_during @> CAST(? AS timestamptz)")
+                .params(sourceId, Timestamp.from(moment)).query(UUID.class).optional();
+    }
+}

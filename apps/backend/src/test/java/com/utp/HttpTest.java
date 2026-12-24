@@ -2,6 +2,8 @@ package com.utp;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.HashMap;
@@ -63,6 +65,7 @@ abstract class HttpTest {
         registry.add("spring.datasource.password", () -> "utp_app");
         registry.add("spring.flyway.password", POSTGRES::getPassword);
         registry.add("utp.public-url", () -> "http://localhost:8080/");
+        registry.add("utp.traccar.secret", () -> TRACCAR_SECRET);
         registry.add("utp.keycloak.client-secret", () -> "utp-backend");
     }
 
@@ -132,6 +135,38 @@ abstract class HttpTest {
         post(admin, "/members", Map.of("email", email, "firstName", "Test", "lastName", role, "role", role,
                 "allEntities", allEntities)).expectStatus().isCreated();
         return signIn(email, admin.organizationId());
+    }
+
+    static final String TRACCAR_SECRET = "test-secret";
+
+    /** A vehicle or asset with a tracker assigned to it since long ago. */
+    record Tracked(String entityId, String sourceId, String imei) {
+    }
+
+    Tracked trackedVehicle(Session session) {
+        return track(session, vehicle(session, "P" + ThreadLocalRandom.current().nextInt(1_000_000)));
+    }
+
+    Tracked track(Session session, String entityId) {
+        var imei = imei();
+        String source = read(post(session, "/sources", Map.of("externalId", imei)).expectStatus().isCreated(), "$.id");
+        assign(session, source, entityId, clock.instant().minus(Duration.ofDays(60)).toString()).expectStatus().isCreated();
+        return new Tracked(entityId, source, imei);
+    }
+
+    /** Sends a position the way Traccar does. The attributes replace or add to an ordinary moving vehicle's. */
+    RestTestClient.ResponseSpec report(String imei, Instant at, double latitude, double longitude, Map<String, Object> overrides) {
+        var position = new HashMap<String, Object>(Map.of("id", 0, "fixTime", at.toString(), "valid", true,
+                "latitude", latitude, "longitude", longitude, "altitude", 10.0, "speed", 20.0, "course", 90.0, "accuracy", 8.0));
+        position.put("attributes", Map.of("ignition", true, "batteryLevel", 77.0));
+        position.putAll(overrides);
+        return http.post().uri("/internal/ingest/traccar").header("X-Traccar-Secret", TRACCAR_SECRET)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("position", position, "device", Map.of("id", 1, "uniqueId", imei))).exchange();
+    }
+
+    void report(Tracked tracked, Instant at, double latitude, double longitude) {
+        report(tracked.imei(), at, latitude, longitude, Map.of()).expectStatus().isNoContent();
     }
 
     static final UUID PLATFORM_ADMINISTRATOR = UUID.randomUUID();

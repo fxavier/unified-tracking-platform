@@ -1,0 +1,45 @@
+{
+  "position": {
+    "id": 0,
+    "attributes": {
+      "batteryLevel": 77.0,
+      "ignition": true,
+      "distance": 200.17467896286436,
+      "totalDistance": 300.2620184453824,
+      "motion": true,
+      "hours": -60000
+    },
+    "deviceId": 1,
+    "protocol": "osmand",
+    "serverTime": "2026-12-24T12:27:45.713+00:00",
+    "deviceTime": "2026-12-24T12:25:45.000+00:00",
+    "fixTime": "2026-12-24T12:25:45.000+00:00",
+    "valid": true,
+    "latitude": -25.96,
+    "longitude": 32.58,
+    "altitude": 10.0,
+    "speed": 20.0,
+    "course": 360.0,
+    "address": null,
+    "accuracy": 8.0,
+    "network": null,
+    "geofenceIds": null
+  },
+  "device": {
+    "id": 1,
+    "attributes": {},
+    "groupId": 0,
+    "calendarId": 0,
+    "name": "t",
+    "uniqueId": "351234567890123",
+    "status": "online",
+    "lastUpdate": "2026-12-24T12:27:45.744+00:00",
+    "positionId": 0,
+    "phone": null,
+    "model": null,
+    "contact": null,
+    "category": null,
+    "disabled": false,
+    "expirationTime": null
+  }
+}

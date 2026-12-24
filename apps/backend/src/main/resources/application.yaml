@@ -27,6 +27,9 @@ spring:
     hikari:
       # The default of 30 s would leave every request hanging while the database is down.
       connection-timeout: 3000
+      data-source-properties:
+        # Otherwise PostgreSQL's error messages quote the failing row, coordinates included, into the log.
+        logServerErrorDetail: false
   flyway:
     user: utp_owner
     password: ${UTP_DB_OWNER_PASSWORD}
@@ -43,6 +46,8 @@ management:
 utp:
   # Where people open the web app. Links in emails start with it.
   public-url: ${UTP_PUBLIC_URL:http://localhost:8080/}
+  traccar:
+    secret: ${UTP_TRACCAR_SECRET}
   keycloak:
     url: ${UTP_KEYCLOAK_URL:http://localhost:8080/auth}
     realm: utp
