@@ -39,6 +39,8 @@ This works because every migration must leave the database usable by the version
 renamed in two releases: first the code stops using it, and only the next release removes it. If a release broke this
 rule, restore the database instead.
 
+The version before invitations (migration V18) counts people who were only invited as members, and an invited administrator as an administrator. While it runs, nobody should remove an administrator or change their role: an organization could be left without one who can sign in.
+
 ## Keycloak's and Traccar's own screens
 
 They answer only on the machine itself. Open a tunnel and then the address in your browser:
