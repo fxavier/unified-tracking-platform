@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 
+import com.utp.organization.IdentityProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.test.web.servlet.client.RestTestClient;
@@ -244,12 +245,13 @@ class InvitationTests extends HttpTest {
         var staff = new Session(null, rui.id(), token(rui.id(), true, List.of()));
         invite(admin, rui.email(), "VIEWER").expectStatus().isCreated();
         asPerson(staff, HttpMethod.DELETE, admin).expectStatus().isNoContent();
-        assertThat(lastEvent(admin)).containsEntry("action", "INVITATION_REFUSED").containsEntry("actorId", null).containsEntry("staffName", null);
+        assertThat(lastEvent(admin)).containsEntry("action", "INVITATION_REFUSED").containsEntry("actorId", null)
+                .containsEntry("staffName", null).containsEntry("memberName", null);
 
         invite(admin, rui.email(), "VIEWER").expectStatus().isCreated();
         asPerson(staff, HttpMethod.POST, admin).expectStatus().isNoContent();
         assertThat(lastEvent(admin)).containsEntry("action", "INVITATION_ACCEPTED").containsEntry("actorId", rui.id().toString())
-                .containsEntry("staffName", "Test Person");
+                .containsEntry("staffName", "Test MANAGER").containsEntry("memberName", null);
     }
 
     @Test
@@ -502,6 +504,32 @@ class InvitationTests extends HttpTest {
         // The token from before still names the organization.
         get(before, "/entities").expectStatus().isForbidden();
         assertThat(row(admin, rui.email())).containsEntry("name", "Typed Name");
+    }
+
+    @Test
+    void theLogShowsNoNewNameOfSomeoneWhoWasRemovedUntilTheyAcceptAgain() {
+        var admin = newOrganization();
+        var rui = rui();
+        invite(admin, rui.email(), "VIEWER").expectStatus().isCreated();
+        accept(rui, admin).expectStatus().isNoContent();
+        send(admin, HttpMethod.DELETE, "/members/" + rui.id(), null).expectStatus().isNoContent();
+        identities.people.put(rui.id(), new IdentityProvider.Person(rui.id(), rui.email(), "New Name"));
+        var renamed = signIn(rui.email(), rui.elsewhere().organizationId());
+
+        invite(admin, rui.email(), "VIEWER").expectStatus().isCreated();
+        asPerson(renamed, HttpMethod.DELETE, admin).expectStatus().isNoContent();
+        invite(admin, rui.email(), "VIEWER").expectStatus().isCreated();
+        send(admin, HttpMethod.DELETE, "/members/" + row(admin, rui.email()).get("userId"), null).expectStatus().isNoContent();
+        invite(admin, rui.email(), "VIEWER").expectStatus().isCreated();
+        assertThat(namesInLog(admin, rui.id())).containsExactly("Test MANAGER");
+        assertThat(body(get(admin, "/audit-events"))).doesNotContain("New Name");
+
+        asPerson(renamed, HttpMethod.POST, admin).expectStatus().isNoContent();
+        assertThat(namesInLog(admin, rui.id())).containsExactly("New Name", "Test MANAGER");
+    }
+
+    private List<String> namesInLog(Session admin, UUID person) {
+        return read(get(admin, "/audit-events"), "$.items[?(@.actorId == '" + person + "')].memberName");
     }
 
     /** Opens the link in the email that set the password: the web app sends its key. */

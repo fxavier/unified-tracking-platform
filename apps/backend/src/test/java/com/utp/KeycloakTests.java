@@ -3,7 +3,10 @@ package com.utp;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +22,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.client.HttpClientErrorException;
@@ -131,6 +135,34 @@ class KeycloakTests extends HttpTest {
         // The name shows that the request itself worked.
         assertThat(admin().get().uri("/users/{id}", ana).retrieve().body(json)).containsEntry("firstName", "Changed")
                 .containsEntry("email", "own@example.com").containsEntry("username", "own@example.com");
+    }
+
+    /** The audit log takes the name from here. Signs in as the web app does, step by step. */
+    @Test
+    void theWebAppsTokenCarriesThePersonsName() throws Exception {
+        usePassword(keycloak.account("name@example.com", "Ana", "Macuácua").id());
+        var realm = "http://localhost:" + KEYCLOAK.getMappedPort(8080) + "/realms/utp/protocol/openid-connect";
+        var verifier = "v".repeat(43);
+        var challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+        var http = RestClient.builder().requestFactory(new JdkClientHttpRequestFactory(
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build())).build();
+
+        var page = http.get().uri(realm + "/auth?client_id=utp-web&response_type=code&redirect_uri={address}&scope={scope}"
+                        + "&code_challenge_method=S256&code_challenge={challenge}",
+                "http://localhost:8080/", "openid profile email organization:*", challenge).retrieve().toEntity(String.class);
+        var form = page.getBody().replaceFirst("(?s).*<form[^>]* action=\"([^\"]+)\".*", "$1").replace("&amp;", "&");
+        var cookies = page.getHeaders().get("Set-Cookie").stream().map(cookie -> cookie.split(";")[0]).collect(Collectors.joining("; "));
+        var signedIn = http.post().uri(URI.create(form)).header("Cookie", cookies).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body("username=name@example.com&password=secret").retrieve().toBodilessEntity();
+        var code = signedIn.getHeaders().getLocation().getQuery().replaceFirst(".*\\bcode=([^&]+).*", "$1");
+        var tokens = http.post().uri(realm + "/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body("grant_type=authorization_code&client_id=utp-web&redirect_uri=http://localhost:8080/&code_verifier=" + verifier
+                        + "&code=" + code).retrieve().body(String.class);
+
+        String claims = JsonPath.<String>read(tokens, "$.access_token").split("\\.")[1];
+        assertThat(JsonPath.<String>read(new String(Base64.getUrlDecoder().decode(claims), StandardCharsets.UTF_8), "$.name"))
+                .isEqualTo("Ana Macuácua");
     }
 
     /** UTP refuses these itself. If only Keycloak did, a refusal would tell that the address has no account yet. */

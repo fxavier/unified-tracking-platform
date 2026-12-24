@@ -2,6 +2,7 @@ package com.utp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.time.Duration;
 import java.util.HashSet;
@@ -72,6 +73,47 @@ class MemberTests extends HttpTest {
         assertThat(HttpTest.<List<String>>read(get(admin, "/members"), "$[?(@.role == 'ADMIN')].userId"))
                 .containsExactly(admin.userId().toString());
         get(someone, "/entities").expectStatus().isOk();
+    }
+
+    @Test
+    void aFormerMemberKeepsTheirNameInTheAuditLog() {
+        var admin = newOrganization();
+        var truck = vehicle(admin, "AAA-1");
+        var manager = member(admin, "MANAGER", true);
+        history(manager, truck, clock.instant().minusSeconds(60), clock.instant(), "DRIVER_CONDUCT").expectStatus().isOk();
+        send(admin, HttpMethod.DELETE, "/members/" + manager.userId(), null).expectStatus().isNoContent();
+        // Their account is deleted too.
+        identities.people.remove(manager.userId());
+
+        List<Map<String, Object>> events = read(get(admin, "/audit-events"), "$.items");
+        assertThat(events).filteredOn("actorId", manager.userId().toString()).extracting("action", "memberName", "staffName")
+                .containsExactly(tuple("HISTORY_VIEWED", "Test MANAGER", null), tuple("INVITATION_ACCEPTED", "Test MANAGER", null));
+        assertThat(events).filteredOn("action", "MEMBER_REMOVED").extracting("memberName").containsExactly("Ana Macuácua");
+        assertThat(events).filteredOn("action", "ORGANIZATION_CREATED").extracting("memberName", "staffName")
+                .containsExactly(tuple(null, "Test Person"));
+    }
+
+    @Test
+    void aMemberWhoAlsoWorksForUtpIsNamedAsAMember() {
+        var admin = newOrganization();
+        var both = new Session(admin.organizationId(), admin.userId(), token(admin.userId(), true, List.of(admin.organizationId())));
+        asset(both, "Gerador");
+
+        assertThat(HttpTest.<List<Map<String, Object>>>read(get(admin, "/audit-events"), "$.items[?(@.action == 'ENTITY_CREATED')]"))
+                .extracting("memberName", "staffName").containsExactly(tuple("Ana Macuácua", null));
+    }
+
+    @Test
+    void theLongestNameStopsNobody() {
+        var admin = newOrganization();
+        var email = UUID.randomUUID() + "@example.com";
+        var part = "x".repeat(255);
+        post(admin, "/members", Map.of("email", email, "firstName", part, "lastName", part, "role", "MANAGER", "allEntities", true))
+                .expectStatus().isCreated();
+        asset(join(email, admin.organizationId()), "Gerador");
+
+        assertThat(HttpTest.<List<String>>read(get(admin, "/audit-events"), "$.items[?(@.action == 'ENTITY_CREATED')].memberName"))
+                .containsExactly(part + " " + part);
     }
 
     // A quarantined position may belong to an entity they cannot see.

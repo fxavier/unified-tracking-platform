@@ -14,8 +14,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class AuditController {
 
+    /**
+     * @param staffName  of someone from UTP's staff
+     * @param memberName of a member when they did it; null in records from before names were kept
+     */
     record AuditEventView(UUID id, UUID actorId, String action, UUID entityId, Instant from, Instant to, String purpose,
-            Instant occurredAt, String staffName) {
+            Instant occurredAt, String staffName, String memberName) {
     }
 
     private final JdbcClient jdbc;
@@ -29,7 +33,7 @@ class AuditController {
     @Transactional(readOnly = true)
     public Page<AuditEventView> events(@RequestParam(required = false) UUID cursor) {
         var rows = jdbc.sql("""
-                        SELECT id, actor_id, action, entity_id, lower(period) AS "from", upper(period) AS "to", purpose, occurred_at, staff_name
+                        SELECT id, actor_id, action, entity_id, lower(period) AS "from", upper(period) AS "to", purpose, occurred_at, staff_name, member_name
                         FROM audit_event
                         WHERE CAST(:cursor AS uuid) IS NULL
                            OR (occurred_at, id) < (SELECT occurred_at, id FROM audit_event WHERE id = :cursor)

@@ -15,6 +15,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 
 import com.jayway.jsonpath.JsonPath;
+import com.utp.organization.IdentityProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
@@ -297,7 +298,7 @@ abstract class HttpTest {
         var claim = new HashMap<String, Object>();
         organizations.forEach(id -> claim.put("alias-" + id, Map.of("id", id.toString())));
         return Base64.getUrlEncoder().withoutPadding().encodeToString(json.writeValueAsBytes(Map.of(
-                "sub", userId.toString(), "name", "Test Person", "utp_organizations", List.of(claim),
+                "sub", userId.toString(), "name", identities.find(userId).map(IdentityProvider.Person::name).orElse("Test Person"), "utp_organizations", List.of(claim),
                 "realm_access", Map.of("roles", platformAdministrator ? List.of("platform-admin") : List.of()))));
     }
 
