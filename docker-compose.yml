@@ -11,6 +11,7 @@ services:
     volumes:
       - db:/var/lib/postgresql
       - ./infrastructure/docker/postgres/00-roles.sql:/docker-entrypoint-initdb.d/00-roles.sql:ro
+      - ./infrastructure/docker/postgres/01-keycloak.sql:/docker-entrypoint-initdb.d/01-keycloak.sql:ro
     ports: ["127.0.0.1:5432:5432"]
     healthcheck:
       # Over TCP, because the temporary server used during initialization listens only on a socket.
@@ -18,15 +19,62 @@ services:
       interval: 2s
       retries: 30
 
+  # Shows every email sent locally, at http://localhost:8025
+  mail:
+    image: axllent/mailpit:v1.27
+    ports: ["127.0.0.1:8025:8025"]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: start-dev --import-realm
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: keycloak
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HOSTNAME: http://localhost:8080/auth
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    volumes:
+      - ./infrastructure/docker/keycloak/utp-realm.json:/opt/keycloak/data/import/utp-realm.json:ro
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      # The image has no curl or wget.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /auth/realms/utp HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 5s
+      retries: 40
+
+  # Its own interface, for the pilot and for troubleshooting: http://localhost:8082
+  traccar:
+    image: traccar/traccar:6.16
+    volumes:
+      - ./infrastructure/docker/traccar/traccar.xml:/opt/traccar/conf/traccar.xml:ro
+      - traccar:/opt/traccar/data
+    ports:
+      - "127.0.0.1:8082:8082"
+      - "127.0.0.1:5027:5027" # Teltonika
+      - "127.0.0.1:5055:5055" # OsmAnd, convenient for simulating a tracker with curl
+
   backend:
     build: apps/backend
     environment:
       UTP_DB_URL: jdbc:postgresql://db:5432/utp
       UTP_DB_APP_PASSWORD: utp_app
       UTP_DB_OWNER_PASSWORD: utp_owner
+      UTP_ISSUER: http://localhost:8080/auth/realms/utp
+      UTP_KEYCLOAK_URL: http://keycloak:8080/auth
+      UTP_KEYCLOAK_CLIENT_SECRET: utp-backend
+      UTP_TRACCAR_SECRET: utp-traccar
+      UTP_TRACCAR_URL: http://traccar:8082
+      UTP_TRACCAR_TOKEN: utp-traccar-service-token
+      UTP_SMTP_HOST: mail
     ports: ["127.0.0.1:8081:8080"]
     depends_on:
       db: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/actuator/health"]
       interval: 3s
@@ -34,9 +82,13 @@ services:
 
   web:
     build: apps/web
+    volumes:
+      # Made once by infrastructure/map/extract.sh. Without it the map has no background; everything else works.
+      - ./infrastructure/map:/map:ro
     ports: ["127.0.0.1:8080:80"]
     depends_on:
       backend: { condition: service_healthy }
 
 volumes:
   db:
+  traccar:

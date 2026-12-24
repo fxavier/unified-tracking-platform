@@ -1,0 +1,83 @@
+{
+  "realm": "utp",
+  "displayName": "UTP",
+  "enabled": true,
+  "organizationsEnabled": true,
+  "accessTokenLifespan": 300,
+  "loginWithEmailAllowed": true,
+  "registrationEmailAsUsername": true,
+  "resetPasswordAllowed": true,
+  "bruteForceProtected": true,
+  "internationalizationEnabled": true,
+  "supportedLocales": ["pt", "en"],
+  "defaultLocale": "pt",
+  "smtpServer": { "host": "${UTP_SMTP_HOST:mail}", "port": "${UTP_SMTP_PORT:1025}", "from": "${UTP_MAIL_FROM:utp@utp.local}",
+    "user": "${UTP_SMTP_USERNAME:}",
+    "password": "${UTP_SMTP_PASSWORD:}",
+    "auth": "${UTP_SMTP_TLS:false}",
+    "starttls": "${UTP_SMTP_TLS:false}", "fromDisplayName": "UTP" },
+  "roles": { "realm": [{ "name": "platform-admin" }] },
+  "clients": [
+    {
+      "clientId": "utp-web",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": true,
+      "redirectUris": ["${UTP_PUBLIC_ORIGIN:http://localhost:8080}/*", "${UTP_DEV_ORIGIN:http://localhost:5173}/*"],
+      "webOrigins": ["+"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${UTP_PUBLIC_ORIGIN:http://localhost:8080}/*##${UTP_DEV_ORIGIN:http://localhost:5173}/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "organization-ids",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-organization-membership-mapper",
+          "config": {
+            "claim.name": "utp_organizations",
+            "jsonType.label": "JSON",
+            "multivalued": "true",
+            "addOrganizationId": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "utp-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.custom.audience": "utp-api", "access.token.claim": "true", "id.token.claim": "false" }
+        }
+      ]
+    },
+    {
+      "clientId": "utp-backend",
+      "secret": "${UTP_KEYCLOAK_CLIENT_SECRET:utp-backend}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "defaultClientScopes": ["basic", "roles", "kc-admin-api"]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-utp-backend",
+      "enabled": true,
+      "serviceAccountClientId": "utp-backend",
+      "clientRoles": { "realm-management": ["manage-users", "view-users", "query-users", "manage-organizations", "view-organizations"] }
+    },
+    {
+      "username": "${UTP_PLATFORM_EMAIL:platform@utp.local}",
+      "email": "${UTP_PLATFORM_EMAIL:platform@utp.local}",
+      "firstName": "Platform",
+      "lastName": "Administrator",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["platform-admin"],
+      "requiredActions": ["${UTP_PLATFORM_ACTION:NONE}"],
+      "credentials": [{ "type": "password", "value": "${UTP_PLATFORM_PASSWORD:platform}",
+          "temporary": "${UTP_PLATFORM_PASSWORD_TEMPORARY:false}" }]
+    }
+  ]
+}

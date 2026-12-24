@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE properties SYSTEM 'http://java.sun.com/dtd/properties.dtd'>
+<!-- Local development only: the secrets here protect nothing. -->
+<properties>
+    <entry key='database.driver'>org.h2.Driver</entry>
+    <entry key='database.url'>jdbc:h2:./data/database</entry>
+    <entry key='database.user'>sa</entry>
+    <entry key='database.password' />
+
+    <!-- Only trackers registered in UTP are accepted (specification §8.1). -->
+    <entry key='database.registerUnknown'>false</entry>
+    <!-- Enough for reconciliation; UTP holds the history (ADR-013). -->
+    <entry key='database.historyDays'>14</entry>
+
+    <!-- At its default level Traccar logs every position. Coordinates must not reach the log. -->
+    <entry key='logger.level'>warning</entry>
+
+    <entry key='forward.enable'>true</entry>
+    <entry key='forward.type'>json</entry>
+    <entry key='forward.url'>http://backend:8080/internal/ingest/traccar</entry>
+    <entry key='forward.header'>X-Traccar-Secret: utp-traccar</entry>
+    <!-- Off by default, and the default limit of 100 waiting positions is too low (specification §9). In 1 hour, 20
+         trackers that report every 10 seconds send 7,200 positions; this limit leaves room for what they had buffered.
+         The delay doubles each time, so 12 attempts last a little over an hour. Reconciliation finds the rest. -->
+    <entry key='forward.retry.enable'>true</entry>
+    <entry key='forward.retry.delay'>1000</entry>
+    <entry key='forward.retry.count'>12</entry>
+    <entry key='forward.retry.limit'>100000</entry>
+
+    <entry key='web.serviceAccountToken'>utp-traccar-service-token</entry>
+</properties>

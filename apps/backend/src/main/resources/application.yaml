@@ -1,6 +1,45 @@
 spring:
+  threads:
+    virtual:
+      enabled: true
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  mvc:
+    problemdetails:
+      enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${UTP_ISSUER:http://localhost:8080/auth/realms/utp}
+          # Set separately because the backend reaches Keycloak on the private network, not through the public address.
+          jwk-set-uri: ${UTP_KEYCLOAK_URL:http://localhost:8080/auth}/realms/utp/protocol/openid-connect/certs
+          audiences: utp-api
   application:
     name: utp
+  mail:
+    host: ${UTP_SMTP_HOST:localhost}
+    port: ${UTP_SMTP_PORT:1025}
+    username: ${UTP_SMTP_USERNAME:}
+    password: ${UTP_SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${UTP_SMTP_TLS:false}
+      # Refuses to send unencrypted when switched on, as it must be outside development.
+      mail.smtp.starttls.required: ${UTP_SMTP_TLS:false}
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
+  modulith:
+    events:
+      # Handled events are of no further use, and keeping them would outlive an erasure.
+      completion-mode: delete
+      # After the listener has returned, because listeners start their own transaction once the tenant is known.
+      completion: in-interceptor
+      jdbc:
+        schema-initialization:
+          enabled: false
   # The application connects as a restricted role; only Flyway connects as the owner (ADR-012).
   datasource:
     url: ${UTP_DB_URL:jdbc:postgresql://localhost:5432/utp}
@@ -9,15 +48,48 @@ spring:
     hikari:
       # The default of 30 s would leave every request hanging while the database is down.
       connection-timeout: 3000
+      data-source-properties:
+        # Otherwise PostgreSQL's error messages quote the failing row, coordinates included, into the log.
+        logServerErrorDetail: false
   flyway:
     user: utp_owner
     password: ${UTP_DB_OWNER_PASSWORD}
+
+server:
+  compression:
+    enabled: true
+    mime-types: application/json,text/csv
 
 management:
   endpoints:
     web:
       exposure:
         include: health
+  # UTP works without email; a mail server that is down must not take it out of service.
+  health:
+    mail:
+      enabled: false
   endpoint:
     health:
       show-components: always
+
+utp:
+  # When a trip starts and ends (FR-007).
+  trips:
+    speed-kmh: ${UTP_TRIPS_SPEED_KMH:5}
+    start: ${UTP_TRIPS_START:2m}
+    stop: ${UTP_TRIPS_STOP:5m}
+  # Where people open the web app. Links in emails start with it.
+  public-url: ${UTP_PUBLIC_URL:http://localhost:8080/}
+  mail-from: ${UTP_MAIL_FROM:utp@utp.local}
+  traccar:
+    url: ${UTP_TRACCAR_URL:http://localhost:8082}
+    token: ${UTP_TRACCAR_TOKEN}
+    secret: ${UTP_TRACCAR_SECRET}
+    # How long to wait for an answer.
+    timeout: ${UTP_TRACCAR_TIMEOUT:30s}
+  keycloak:
+    url: ${UTP_KEYCLOAK_URL:http://localhost:8080/auth}
+    realm: utp
+    client-id: utp-backend
+    client-secret: ${UTP_KEYCLOAK_CLIENT_SECRET}

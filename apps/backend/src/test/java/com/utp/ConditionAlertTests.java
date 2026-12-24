@@ -1,0 +1,221 @@
+package com.utp;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+
+class ConditionAlertTests extends HttpTest {
+
+    @Test
+    void silenceIsAllowedForTwoHoursWithTheIgnitionOnAndADayOtherwise() {
+        var admin = newOrganization();
+        var driving = trackedVehicle(admin);
+        var parked = trackedVehicle(admin);
+        var unknown = trackedVehicle(admin);
+        neverReported(admin);
+        report(driving, now(), Map.of("ignition", true));
+        report(parked, now(), Map.of("ignition", false));
+        report(unknown, now(), Map.of());
+
+        silence(Duration.ofMinutes(119));
+        assertThat(alerts(admin)).isEmpty();
+        silence(Duration.ofMinutes(2));
+        assertThat(alerts(admin)).extracting(alert -> alert.get("entityId")).containsExactly(driving.entityId());
+        silence(Duration.ofMinutes(1316));
+        assertThat(alerts(admin)).hasSize(1);
+        silence(Duration.ofMinutes(4));
+        assertThat(alerts(admin)).hasSize(3).extracting(alert -> alert.get("type")).containsOnly("OFFLINE");
+    }
+
+    @Test
+    void aManagerCanSetADifferentThresholdForOneEntity() {
+        var admin = newOrganization();
+        var impatient = trackedVehicle(admin);
+        var patient = trackedVehicle(admin);
+        allowSilence(admin, impatient, 10);
+        allowSilence(admin, patient, 600);
+        report(impatient, now(), Map.of("ignition", false));
+        report(patient, now(), Map.of("ignition", true));
+
+        silence(Duration.ofMinutes(11));
+        assertThat(alerts(admin)).extracting(alert -> alert.get("entityId")).containsExactly(impatient.entityId());
+        silence(Duration.ofMinutes(580));
+        assertThat(alerts(admin)).hasSize(1);
+        silence(Duration.ofMinutes(10));
+        assertThat(alerts(admin)).hasSize(2);
+        details(admin, patient, Map.of("offlineAfterMinutes", 4)).expectStatus().isBadRequest();
+    }
+
+    @Test
+    void theAlertEndsWhenAnyPositionArrivesAndSilenceRaisesANewOne() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var lastHeard = now();
+        report(truck, lastHeard, Map.of("ignition", true));
+        silence(Duration.ofHours(3));
+        var first = alerts(admin).getFirst();
+        assertThat(Instant.parse((String) first.get("occurredAt"))).isBetween(lastHeard.plus(Duration.ofHours(2)), lastHeard.plusSeconds(7210));
+        post(admin, "/alerts/" + first.get("id") + "/acknowledge", null).expectStatus().isNoContent();
+        assertThat(alerts(admin).getFirst().get("endedAt")).as("acknowledging does not resolve it").isNull();
+
+        // Recorded before the last one, so it is late, but the tracker is talking again.
+        report(truck, lastHeard.minusSeconds(60), Map.of("ignition", true));
+        assertThat(Instant.parse((String) alerts(admin).getFirst().get("endedAt"))).isBetween(now().minusSeconds(10), now());
+
+        silence(Duration.ofHours(3));
+        assertThat(alerts(admin)).hasSize(2).first().satisfies(alert ->
+                assertThat(alert).containsEntry("endedAt", null).containsEntry("acknowledgedAt", null));
+    }
+
+    @Test
+    void checkingTwiceAtOnceRaisesOneAlert() throws Exception {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        report(truck, now(), Map.of("ignition", true));
+        clock.advance(Duration.ofHours(3));
+        try (var threads = Executors.newFixedThreadPool(4)) {
+            for (var check : IntStream.range(0, 4).mapToObj(i -> threads.submit(() -> runJob("ConditionMonitor.checkForSilence"))).toList()) {
+                check.get();
+            }
+        }
+        assertThat(alerts(admin)).hasSize(1);
+    }
+
+    @Test
+    void anEntityWithoutATrackerIsNotOffline() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        report(truck, now(), Map.of("ignition", true));
+        silence(Duration.ofHours(3));
+        assertThat(alerts(admin).getFirst().get("endedAt")).isNull();
+
+        post(admin, "/sources/" + truck.sourceId() + "/revoke", null).expectStatus().is2xxSuccessful();
+        silence(Duration.ofMinutes(1));
+        assertThat(alerts(admin)).hasSize(1).first().satisfies(alert -> assertThat(alert.get("endedAt")).isNotNull());
+        // The silence of a new tracker counts from when it was put on.
+        assign(admin, tracker(admin), truck.entityId(), now().toString()).expectStatus().isCreated();
+        silence(Duration.ofHours(1));
+        assertThat(alerts(admin)).hasSize(1);
+        silence(Duration.ofHours(2));
+        assertThat(alerts(admin)).hasSize(2);
+    }
+
+    @Test
+    void overspeedNeedsTwoPositionsInARowToStartAndToEnd() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        details(admin, truck, Map.of("speedLimitKmh", 100)).expectStatus().isOk();
+
+        assertThat(speeds(admin, truck, 0, 120, 90, 120, 100, 99)).as("never twice in a row").isEmpty();
+        assertThat(speeds(admin, truck, 10, 101, 102)).containsExactly("OVERSPEED " + minute(10) + " null");
+        assertThat(speeds(admin, truck, 20, 90, 130, 100, 120)).as("hovering changes nothing").hasSize(1);
+        assertThat(speeds(admin, truck, 30, 90, 90)).containsExactly("OVERSPEED " + minute(10) + " " + minute(30));
+        assertThat(speeds(admin, truck, 40, 130, 130, 130, 130)).hasSize(2);
+        // Without a limit there is nothing left to exceed.
+        details(admin, truck, Map.of()).expectStatus().isOk();
+        assertThat(speeds(admin, truck, 50, 130)).first().isEqualTo("OVERSPEED " + minute(40) + " " + minute(50));
+        assertThat(speeds(admin, truck, 51, 150, 150)).hasSize(2);
+    }
+
+    @Test
+    void whatWasSeenBeforeALimitWasRemovedDoesNotCountTowardsTheNext() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        details(admin, truck, Map.of("speedLimitKmh", 100)).expectStatus().isOk();
+        speeds(admin, truck, 0, 130);
+        details(admin, truck, Map.of()).expectStatus().isOk();
+        speeds(admin, truck, 1, 130);
+        details(admin, truck, Map.of("speedLimitKmh", 100)).expectStatus().isOk();
+
+        assertThat(speeds(admin, truck, 2, 130)).isEmpty();
+        assertThat(speeds(admin, truck, 3, 130)).containsExactly("OVERSPEED " + minute(2) + " null");
+    }
+
+    @Test
+    void lowBatteryStartsAt20PercentAndEndsAt30() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        assertThat(batteries(admin, truck, 0, 80, 21)).isEmpty();
+        assertThat(batteries(admin, truck, 10, 20)).containsExactly("LOW_BATTERY " + minute(10) + " null");
+        assertThat(batteries(admin, truck, 20, 25, 19, 29, 20)).hasSize(1).first().asString().endsWith("null");
+        assertThat(batteries(admin, truck, 30, 30)).containsExactly("LOW_BATTERY " + minute(10) + " " + minute(30));
+        assertThat(batteries(admin, truck, 40, 29, 21)).hasSize(1);
+        assertThat(batteries(admin, truck, 50, 5)).hasSize(2);
+    }
+
+    @Test
+    void latePositionsNeitherRaiseNorEndAnAlert() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        details(admin, truck, Map.of("speedLimitKmh", 100)).expectStatus().isOk();
+        speeds(admin, truck, 60, 90);
+        assertThat(speeds(admin, truck, 10, 130, 130, 130)).isEmpty();
+        assertThat(batteries(admin, truck, 20, 3)).isEmpty();
+
+        assertThat(speeds(admin, truck, 70, 130, 130)).hasSize(1);
+        assertThat(speeds(admin, truck, 40, 50, 50, 50)).containsExactly("OVERSPEED " + minute(70) + " null");
+    }
+
+    private final Instant start = Instant.now().truncatedTo(ChronoUnit.SECONDS).minus(Duration.ofHours(3));
+
+    private Instant minute(int minute) {
+        return start.plusSeconds(60L * minute);
+    }
+
+    /** Reports one speed a minute and returns all alerts, newest first, as "TYPE start end". */
+    private List<String> speeds(Session admin, Tracked truck, int from, double... speeds) {
+        for (int i = 0; i < speeds.length; i++) {
+            report(truck.imei(), minute(from + i), -25.9, 32.6, Map.of("speed", speeds[i] / 1.852, "attributes", Map.of()))
+                    .expectStatus().isNoContent();
+        }
+        return summary(admin);
+    }
+
+    private List<String> batteries(Session admin, Tracked truck, int from, double... levels) {
+        for (int i = 0; i < levels.length; i++) {
+            report(truck, minute(from + i), Map.of("batteryLevel", levels[i]));
+        }
+        return summary(admin);
+    }
+
+    private List<String> summary(Session admin) {
+        return alerts(admin).stream().map(alert -> alert.get("type") + " " + alert.get("occurredAt") + " " + alert.get("endedAt")).toList();
+    }
+
+    private Instant now() {
+        return clock.instant();
+    }
+
+    private void silence(Duration length) {
+        clock.advance(length);
+        runJob("ConditionMonitor.checkForSilence");
+    }
+
+    private void neverReported(Session admin) {
+        trackedVehicle(admin);
+    }
+
+    private void allowSilence(Session admin, Tracked truck, int minutes) {
+        details(admin, truck, Map.of("offlineAfterMinutes", minutes)).expectStatus().isOk();
+    }
+
+    private org.springframework.test.web.servlet.client.RestTestClient.ResponseSpec details(Session admin, Tracked truck, Map<String, Object> changes) {
+        var body = new HashMap<String, Object>(Map.of("name", "Truck", "vehicle", Map.of("plate", truck.imei())));
+        body.putAll(changes);
+        return send(admin, HttpMethod.PUT, "/entities/" + truck.entityId(), body);
+    }
+
+    private void report(Tracked truck, Instant at, Map<String, Object> attributes) {
+        report(truck.imei(), at, -25.9, 32.6, Map.of("attributes", attributes)).expectStatus().isNoContent();
+    }
+}

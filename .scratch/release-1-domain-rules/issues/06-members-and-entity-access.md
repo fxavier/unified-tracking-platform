@@ -4,12 +4,16 @@
 
 **Blocked by:** 05 (Register vehicles, assets and trackers)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** `../PRD.md`
 
-- [ ] The roles and permissions of 1.2.0 §7 are enforced on every endpoint that exists so far
-- [ ] A member limited to some entities sees only those, in lists and by identifier
-- [ ] Entity access can have an end date and stops working when it passes
-- [ ] A removed member loses access on their next request
-- [ ] Tests can move the clock instead of waiting
+- [x] The roles and permissions of 1.2.0 §7 are enforced on every endpoint that exists so far
+- [x] A member limited to some entities sees only those, in lists and by identifier
+- [x] Entity access can have an end date and stops working when it passes
+- [x] A removed member loses access on their next request
+- [x] Tests can move the clock instead of waiting
+
+## Comments
+
+2026-12-24: Verified by HTTP tests and in Chrome: a viewer limited to one vehicle sees only that vehicle. Every endpoint must state its permission, enforced by a test.

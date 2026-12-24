@@ -29,11 +29,9 @@ Subagents do not inherit loaded skills. Tell each one in its prompt which to loa
 
 | Setting | Value |
 |---|---|
-| GitHub repository | `fxavier/unified-tracking-platform`, private, already exists |
+| GitHub repository | `fxavier/unified-tracking-platform`, **public**, already exists |
 | Main branch | `main` |
 | Ticket worktrees at once | 3 at most |
-| Low battery starts at / ends at | _undecided_ |
-| Overspeed minimum duration | _undecided_ |
 | Merge while GitHub cannot start CI | `local gate` (or `stop`) |
 
 By starting you with this file, the user authorizes: pushing branches to that repository, opening and commenting on pull requests, and squash-merging a pull request that meets **every** condition in "Merge". Nothing else is authorized: no deployment, no cloud resources, no change to repository visibility, no other message to anyone.
@@ -58,7 +56,20 @@ Do this yourself, once, without subagents. Skip what is already done.
 5. In a pull request from `chore/agent-setup`: add `.claude/worktrees/` to `.gitignore`, add `done` to `docs/agents/triage-labels.md`, and include the user's edits to this file.
 6. Check whether GitHub can run CI, using that pull request. See "The CI gate".
 
-**Ticket 03** is built and on `main`. Only its CI criterion is open. Treat it as merged so that 04 can start, and leave the criterion unticked until both CI jobs have passed on GitHub. Then tick it and set `Status: done`.
+### Work that already exists
+
+An earlier session built the first tickets directly on the local branch `release-1`, one commit per ticket, without a pull request or an independent review. On 2026-12-24 that was 04 and 05, with 06 in progress. Look at the branch for the current state; do not build any of it again.
+
+1. If a ticket has uncommitted work, compare it with the criteria, finish it on `release-1` and commit it. Never discard it.
+2. Push `release-1` and open **one** catch-up pull request for everything on it. This is the only pull request that may contain several tickets.
+3. Review it like any other, one ticket at a time, including the access reviewer. `Status: done` in these tickets is a claim to check, not evidence.
+4. Merge it under the normal conditions, switch the main checkout to `main`, and continue with one worktree and one pull request per ticket.
+
+The `chore/agent-setup` changes can go into the same pull request.
+
+### Public repository
+
+The repository is public. Never commit secrets, customer names, real positions or plates, account numbers or alarm addresses, and remember that workflow logs are public too.
 
 ## Order
 
@@ -67,17 +78,19 @@ Start a ticket when all its blockers are merged into `main`. These are the only 
 | Stage | Tickets |
 |---|---|
 | 1 | 04 → 05 → 06 → 07, strictly one after another |
-| 2 | 08 and 10 in parallel |
+| 2 | 08, 10, 19, 21 and 22 can all start after 07; 08 and 10 first |
 | 3 | 09 after 08; 11 after 10 |
 | 4 | After 11: 12 and 15. Also 18 once 08 is merged, and 16 once 09 is merged |
-| 5 | 17 after 12, 15 and 16 |
+| 5 | 17 after 12, 15 and 16; 20 after 09 and 11; 13 after 12 |
+| 6 | 23 after 22, once the user has answered it. Then 24, 25 and 26 as their blockers are merged |
 
 When more tickets are ready than there are free worktrees, prefer the one that unblocks most: 16, 12 and 15 before 18.
 
 **Not for agents yet**
 - **02** needs a person and real trackers. Never mark it done or invent its measurements.
-- **13** needs the undecided settings above. If they are filled in, record them in the ticket and start it after 12. If not, ask once at the start and carry on with the rest.
 - **14** needs the pilot payload from 02. Do not simulate it.
+- **23** and **25** need answers from the user, listed in the tickets. Ask at the start and carry on with the rest. Agents may write and plan Terraform, but never run `apply` or `destroy` without the user's approval of that exact plan.
+- **27** is for a person.
 
 In stage 1, speed comes from several agents inside one worktree, not from starting tickets early.
 
@@ -140,7 +153,7 @@ Start a **new** reviewer that did not write the code. Give it the diff, the tick
 
 Each finding needs a concrete failure. "Must fix" is blocking, and so is risky code without a test. Everything else is minor: fix it if it is quick, otherwise list it in the pull request.
 
-For tickets **04, 05, 06, 07, 08, 09, 15, 16, 17 and 18**, start a second reviewer that only attempts to break access rules: another organization, a member without access, a removed member, an expired grant, a missing tenant.
+For tickets **04, 05, 06, 07, 08, 09, 15, 16, 17, 18, 20, 22 and 24**, start a second reviewer that only attempts to break access rules: another organization, a member without access, a removed member, an expired grant, a missing tenant.
 
 Fix every blocking finding and have it reviewed again. After three failed rounds, stop the ticket and report it.
 
@@ -202,10 +215,8 @@ Keep no state in memory alone. After an interruption or compaction, read this fi
 
 After each merge, send one line: ticket, pull request, tests added, what starts next. At the end, report what was merged, what waits for the user and why, minor findings left open, every `shortcut:` in the code (`ponytail-debt` lists them), pull requests merged through the local gate, and what was never verified.
 
-The tickets do not cover everything in Release 1. List these as remaining work and do not build them without tickets: Traccar reconciliation (TASK-074), retention job (TASK-081), self-hosted map tiles (TASK-077), production images, backup, restore test and monitoring (TASK-060, 061, 062, 065), and Terraform (TASK-086).
-
 ## Start
 
 1. Read the sources and every ticket.
 2. Reply with the state you found, the order you will follow and all your questions.
-3. Do Step 0, start ticket 04, and continue. Do not wait for an answer unless a question blocks one of them.
+3. Do Step 0, including the catch-up pull request, start the next ready ticket, and continue. Do not wait for an answer unless a question blocks one of them.

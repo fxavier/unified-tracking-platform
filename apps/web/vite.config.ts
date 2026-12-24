@@ -4,7 +4,8 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  worker: { format: 'es' },
   server: {
-    proxy: { '/api': 'http://localhost:8081', '/actuator/health': 'http://localhost:8081' },
+    proxy: { '/api': 'http://localhost:8081', '/actuator/health': 'http://localhost:8081', '/map/': 'http://localhost:8080' },
   },
 })
