@@ -4,7 +4,7 @@ import { fromLocalInput, type Role, toLocalInput, useApi, useOrganization } from
 import { Button, Card, Checkbox, ErrorMessage, formValues, Input, Select, Table } from '../ui'
 import { useEntities } from './FleetPage'
 
-export type Member = { userId: string; name: string; email: string; role: Role; allEntities: boolean }
+export type Member = { userId: string; name: string; email: string; role: Role; allEntities: boolean; alertEmails: boolean }
 type Access = { entityId: string; expiresAt: string | null }
 
 const roles: Record<Role, string> = {
@@ -45,13 +45,14 @@ export function MembersPage() {
   return (
     <>
       <Card title="Membros">
-        <Table headers={['Nome', 'Email', 'Função', 'Acesso', '']}>
+        <Table headers={['Nome', 'Email', 'Função', 'Acesso', 'Alertas por email', '']}>
           {members.data?.map((member) => (
             <tr key={member.userId}>
               <td>{member.name}</td>
               <td>{member.email}</td>
               <td>{roles[member.role]}</td>
               <td>{member.allEntities ? 'Toda a frota' : 'Limitado'}</td>
+              <td>{member.alertEmails ? 'Sim' : 'Não'}</td>
               <td className="space-x-2 whitespace-nowrap">
                 <Button secondary onClick={() => setEditing(member)}>
                   Editar
@@ -101,6 +102,7 @@ function EditMember({ member, close }: { member: Member; close: () => void }) {
   const queries = useQueryClient()
   const { id, timeZone } = useOrganization()
   const [allEntities, setAllEntities] = useState(member.allEntities)
+  const [role, setRole] = useState(member.role)
   const entities = useEntities()
   const access = useQuery({
     queryKey: [id, 'access', member.userId],
@@ -109,7 +111,7 @@ function EditMember({ member, close }: { member: Member; close: () => void }) {
   const save = useMutation({
     mutationFn: async (form: HTMLFormElement) => {
       const data = new FormData(form)
-      await api(`/members/${member.userId}`, { method: 'PATCH', body: { role: data.get('role'), allEntities } })
+      await api(`/members/${member.userId}`, { method: 'PATCH', body: { role, allEntities, alertEmails: role === 'VIEWER' ? null : data.has('alertEmails') } })
       if (!allEntities) {
         const body = data.getAll('entity').map((entityId) => {
           const until = data.get(`until-${entityId}`)
@@ -134,9 +136,10 @@ function EditMember({ member, close }: { member: Member; close: () => void }) {
           save.mutate(event.currentTarget)
         }}
       >
-        <Select label="Função" name="role" defaultValue={member.role}>
+        <Select label="Função" value={role} onChange={(event) => setRole(event.target.value as Role)}>
           {roleOptions}
         </Select>
+        {role !== 'VIEWER' && <Checkbox label="Recebe os alertas por email" name="alertEmails" defaultChecked={member.alertEmails} />}
         <Checkbox label="Pode ver toda a frota" checked={allEntities} onChange={(event) => setAllEntities(event.target.checked)} />
         {!allEntities && (
           <fieldset className="space-y-2">

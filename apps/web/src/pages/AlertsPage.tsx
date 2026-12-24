@@ -1,6 +1,6 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatTime, type Page, useApi, useOrganization } from '../api'
-import { Button, Card, ErrorMessage, Table } from '../ui'
+import { Button, Card, Checkbox, ErrorMessage, Table } from '../ui'
 import { useEntities } from './FleetPage'
 import { useGeofences } from './GeofencesPage'
 
@@ -23,6 +23,30 @@ const types: Record<string, string> = {
   LOW_BATTERY: 'Bateria fraca',
 }
 
+function EmailChoice() {
+  const api = useApi()
+  const queries = useQueryClient()
+  const { id } = useOrganization()
+  const queryKey = [id, 'my-settings']
+  const settings = useQuery({ queryKey, queryFn: () => api<{ alertEmails: boolean }>('/my-settings') })
+  const save = useMutation({
+    mutationFn: (alertEmails: boolean) => api('/my-settings', { method: 'PUT', body: { alertEmails } }),
+    onSuccess: () => queries.invalidateQueries({ queryKey }),
+  })
+  if (!settings.data) return <ErrorMessage error={settings.error} />
+  return (
+    <div className="mb-3">
+      <Checkbox
+        label="Receber os alertas por email"
+        checked={save.isPending ? save.variables : settings.data.alertEmails}
+        disabled={save.isPending}
+        onChange={(event) => save.mutate(event.target.checked)}
+      />
+      <ErrorMessage error={save.error} />
+    </div>
+  )
+}
+
 export function AlertsPage() {
   const api = useApi()
   const queries = useQueryClient()
@@ -41,6 +65,7 @@ export function AlertsPage() {
   })
   return (
     <Card title="Alertas">
+      <EmailChoice />
       <Table headers={['Data', 'Veículo ou ativo', 'Alerta', 'Fim', 'Visto por']}>
         {alerts.data?.pages.flatMap(({ items }) =>
           items.map((alert) => (

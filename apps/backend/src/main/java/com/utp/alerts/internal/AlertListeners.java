@@ -1,6 +1,7 @@
 package com.utp.alerts.internal;
 
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.util.UUID;
 
 import com.utp.geofencing.CrossingRecorded;
@@ -26,8 +27,11 @@ class AlertListeners {
     private final Organizations organizations;
     private final JdbcClient jdbc;
     private final TransactionTemplate newTransaction;
+    private final Clock clock;
 
-    AlertListeners(Crossings crossings, Organizations organizations, JdbcClient jdbc, PlatformTransactionManager transactions) {
+    AlertListeners(Crossings crossings, Organizations organizations, JdbcClient jdbc, PlatformTransactionManager transactions,
+            Clock clock) {
+        this.clock = clock;
         this.crossings = crossings;
         this.organizations = organizations;
         this.jdbc = jdbc;
@@ -47,12 +51,13 @@ class AlertListeners {
         Tenant.runAs(event.organizationId(), () -> newTransaction.executeWithoutResult(status ->
                 // The end may be handled before a start that failed at first, so either can create the alert.
                 jdbc.sql("""
-                                INSERT INTO alert (id, organization_id, entity_id, type, occurred_at, ended_at)
-                                VALUES (:id, :organization, :entity, :type, :start, :end)
+                                INSERT INTO alert (id, organization_id, entity_id, type, occurred_at, ended_at, created_at, email_due_at)
+                                VALUES (:id, :organization, :entity, :type, :start, :end, :now, :now)
                                 ON CONFLICT (id) DO UPDATE SET ended_at = coalesce(alert.ended_at, EXCLUDED.ended_at)
                                 """)
                         .param("id", event.conditionId()).param("organization", Tenant.id()).param("entity", event.entityId())
                         .param("type", event.type().name()).param("start", Timestamp.from(event.startedAt()))
+                        .param("now", Timestamp.from(clock.instant()))
                         .param("end", event.endedAt() == null ? null : Timestamp.from(event.endedAt()))
                         .update()));
     }
@@ -63,13 +68,14 @@ class AlertListeners {
     }
 
     private void raise(Crossings.Crossing crossing) {
+        var now = Timestamp.from(clock.instant());
         jdbc.sql("""
-                        INSERT INTO alert (id, organization_id, entity_id, type, crossing_id, geofence_id, occurred_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (crossing_id) DO NOTHING
+                        INSERT INTO alert (id, organization_id, entity_id, type, crossing_id, geofence_id, occurred_at, created_at, email_due_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (crossing_id) DO NOTHING
                         """)
                 .params(UUID.randomUUID(), Tenant.id(), crossing.entityId(),
                         crossing.entered() ? "GEOFENCE_ENTERED" : "GEOFENCE_EXITED", crossing.id(), crossing.geofenceId(),
-                        Timestamp.from(crossing.occurredAt()))
+                        Timestamp.from(crossing.occurredAt()), now, now)
                 .update();
     }
 }

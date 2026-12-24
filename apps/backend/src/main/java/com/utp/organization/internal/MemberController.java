@@ -15,23 +15,29 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/v1/members")
+@RequestMapping("/api/v1")
 class MemberController {
 
     record NewMember(@NotBlank @Email String email, @NotBlank String firstName, @NotBlank String lastName,
             @NotNull Role role, boolean allEntities) {
     }
 
-    record MemberChanges(Role role, Boolean allEntities) {
+    record MemberChanges(Role role, Boolean allEntities, Boolean alertEmails) {
     }
 
-    record MemberView(UUID userId, String name, String email, Role role, boolean allEntities) {
+    record MemberView(UUID userId, String name, String email, Role role, boolean allEntities,
+            boolean alertEmails) {
+    }
+
+    /** What members decide for themselves. */
+    record MySettings(@NotNull Boolean alertEmails) {
     }
 
     private final MemberService service;
@@ -40,27 +46,40 @@ class MemberController {
         this.service = service;
     }
 
-    @GetMapping
+    @GetMapping("/members")
     @PreAuthorize("hasAuthority('members:manage')")
     List<MemberView> all() {
         return service.all();
     }
 
-    @PostMapping
+    @PostMapping("/members")
     @PreAuthorize("hasAuthority('members:manage')")
     @ResponseStatus(HttpStatus.CREATED)
     MemberView add(@Valid @RequestBody NewMember member) {
         return service.add(member);
     }
 
-    @PatchMapping("/{userId}")
+    @PatchMapping("/members/{userId}")
     @PreAuthorize("hasAuthority('members:manage')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void change(@PathVariable UUID userId, @RequestBody MemberChanges changes) {
         service.change(userId, changes);
     }
 
-    @DeleteMapping("/{userId}")
+    @GetMapping("/my-settings")
+    @PreAuthorize("hasAuthority('alerts:read')")
+    MySettings mySettings() {
+        return new MySettings(service.wantsAlertEmails());
+    }
+
+    @PutMapping("/my-settings")
+    @PreAuthorize("hasAuthority('alerts:read')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void change(@Valid @RequestBody MySettings settings) {
+        service.setAlertEmails(settings.alertEmails());
+    }
+
+    @DeleteMapping("/members/{userId}")
     @PreAuthorize("hasAuthority('members:manage')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void remove(@PathVariable UUID userId) {

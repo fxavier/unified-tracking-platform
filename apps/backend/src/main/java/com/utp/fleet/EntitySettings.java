@@ -44,6 +44,10 @@ public class EntitySettings {
                 }).list();
     }
 
+    public String name(UUID entityId) {
+        return jdbc.sql("SELECT name FROM tracked_entity WHERE id = ?").param(entityId).query(String.class).single();
+    }
+
     public Optional<Float> speedLimitKmh(UUID entityId) {
         return jdbc.sql("SELECT speed_limit_kmh FROM tracked_entity WHERE id = ? AND speed_limit_kmh IS NOT NULL")
                 .param(entityId).query(Float.class).optional();

@@ -41,7 +41,8 @@ class MemberService {
         return transaction.execute(status -> members.findAll()).stream().map(member -> {
             var person = people.get(member.getUserId());
             return new MemberView(member.getUserId(), person == null ? "" : person.name(),
-                    person == null ? "" : person.email(), member.getRole(), member.isAllEntities());
+                    person == null ? "" : person.email(), member.getRole(), member.isAllEntities(),
+                    member.wantsAlertEmails());
         }).toList();
     }
 
@@ -59,7 +60,8 @@ class MemberService {
             members.saveAndFlush(new Member(Tenant.id(), userId, request.role(), allEntities));
             record("MEMBER_ADDED");
         });
-        return new MemberView(userId, request.firstName() + " " + request.lastName(), request.email(), request.role(), allEntities);
+        return new MemberView(userId, request.firstName() + " " + request.lastName(), request.email(), request.role(), allEntities,
+                request.role().wantsAlertEmails(null));
     }
 
     void change(UUID userId, MemberChanges changes) {
@@ -73,8 +75,22 @@ class MemberService {
                 requireAnotherAdministrator(member);
             }
             member.change(changes.role(), changes.allEntities());
+            if (changes.alertEmails() != null) {
+                if (changes.alertEmails() && !member.getRole().permissions().contains("alerts:read")) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This role cannot see alerts");
+                }
+                member.setAlertEmails(changes.alertEmails());
+            }
             record("MEMBER_CHANGED");
         });
+    }
+
+    boolean wantsAlertEmails() {
+        return transaction.execute(status -> find(CurrentMember.get().userId()).wantsAlertEmails());
+    }
+
+    void setAlertEmails(boolean wanted) {
+        transaction.executeWithoutResult(status -> find(CurrentMember.get().userId()).setAlertEmails(wanted));
     }
 
     void remove(UUID userId) {

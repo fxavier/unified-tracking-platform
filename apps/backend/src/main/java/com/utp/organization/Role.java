@@ -17,6 +17,11 @@ public enum Role {
         this.permissions = permissions;
     }
 
+    /** @param chosen what was set for the member, or null when nothing was */
+    public boolean wantsAlertEmails(Boolean chosen) {
+        return permissions.contains("alerts:read") && (chosen != null ? chosen : this == ADMIN || this == MANAGER);
+    }
+
     public Set<String> permissions() {
         return permissions;
     }

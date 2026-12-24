@@ -24,6 +24,7 @@ class Member {
     @Enumerated(EnumType.STRING)
     private Role role;
     private boolean allEntities;
+    private Boolean alertEmails;
 
     protected Member() {
     }
@@ -39,6 +40,14 @@ class Member {
         role = newRole == null ? role : newRole;
         // An administrator always sees everything.
         allEntities = role == Role.ADMIN || (newAllEntities == null ? allEntities : newAllEntities);
+    }
+
+    void setAlertEmails(boolean wanted) {
+        alertEmails = wanted;
+    }
+
+    boolean wantsAlertEmails() {
+        return role.wantsAlertEmails(alertEmails);
     }
 
     UUID getUserId() {

@@ -46,6 +46,11 @@ public class Crossings {
                 .optional();
     }
 
+    @Transactional(readOnly = true)
+    public String geofenceName(UUID geofenceId) {
+        return jdbc.sql("SELECT name FROM geofence WHERE id = ?").param(geofenceId).query(String.class).single();
+    }
+
     /** Reads the columns active_days, active_from and active_to. */
     public static ActiveHours activeHours(ResultSet row) throws SQLException {
         var days = row.getArray("active_days");

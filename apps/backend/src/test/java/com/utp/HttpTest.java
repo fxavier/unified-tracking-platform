@@ -90,6 +90,12 @@ abstract class HttpTest {
         }
 
         @Bean
+        @Primary
+        Mailbox mailbox() {
+            return new Mailbox();
+        }
+
+        @Bean
         JwtDecoder jwtDecoder(JsonMapper json) {
             return token -> {
                 var claims = json.readValue(Base64.getUrlDecoder().decode(token), new TypeReference<Map<String, Object>>() { });
@@ -102,6 +108,8 @@ abstract class HttpTest {
     RestTestClient http;
     @Autowired
     FakeIdentityProvider identities;
+    @Autowired
+    Mailbox mailbox;
     @Autowired
     JsonMapper json;
     @Autowired
