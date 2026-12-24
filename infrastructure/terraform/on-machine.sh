@@ -51,11 +51,18 @@ psql() {
         postgres:18-alpine psql -qAtX -v ON_ERROR_STOP=1 -h "$database" -U "$user" -d "$name" "$@"
 }
 administrator=$(secret database_secret | jq -er .password)
-if [ "$(psql postgres "$administrator" postgres -c "SELECT count(*) FROM pg_database WHERE datname = 'utp'")" = 0 ]; then
+names="'utp_owner', 'utp_app', 'keycloak', 'traccar', 'utp'"
+made=$(psql postgres "$administrator" postgres -c "SELECT (SELECT count(*) FROM pg_roles WHERE rolname IN ($names))
+    + (SELECT count(*) FROM pg_database WHERE datname IN ($names))")
+if [ "$made" = 0 ]; then
     echo "Preparing the new database"
     psql postgres "$administrator" postgres -v owner_password="$(password UTP_DB_OWNER_PASSWORD)" \
         -v app_password="$(password UTP_DB_APP_PASSWORD)" -v keycloak_password="$(password UTP_KEYCLOAK_DB_PASSWORD)" \
         -v traccar_password="$(password UTP_TRACCAR_DB_PASSWORD)" < "$PRODUCTION/database.sql"
+# The last thing database.sql makes is this extension, so without it the preparation stopped half-way.
+elif [ "$(psql postgres "$administrator" utp -c "SELECT count(*) FROM pg_extension WHERE extname = 'btree_gist'")" != 1 ]; then
+    echo "The database was only partly prepared, and nothing was changed now. Follow \"A database that was only partly prepared\" in docs/runbooks/staging.md." >&2
+    exit 1
 fi
 
 "$PRODUCTION/deploy.sh" "$ENV_FILE" "$COMMIT"

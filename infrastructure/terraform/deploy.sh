@@ -4,9 +4,12 @@
 set -euo pipefail
 ENVIRONMENT=${1:?Usage: deploy.sh <environment> <commit>}; COMMIT=$(git rev-parse --verify "${2:?Usage: deploy.sh <environment> <commit>}^{commit}")
 HERE=$(cd "$(dirname "$0")" && pwd)
+# Before the first command that reaches AWS. Keys in the environment would win over the profile.
+export AWS_PROFILE=utp-$ENVIRONMENT AWS_PAGER=""
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 outputs=$(terraform -chdir="$HERE/$ENVIRONMENT" output -json deployment)
 output() { jq -er ".$1" <<< "$outputs"; }
-export AWS_PROFILE=utp-$ENVIRONMENT AWS_DEFAULT_REGION AWS_PAGER=""; AWS_DEFAULT_REGION=$(output region)
+export AWS_DEFAULT_REGION; AWS_DEFAULT_REGION=$(output region)
 
 certificate=$(output certificate_secret)
 if [ "$(aws secretsmanager list-secret-version-ids --secret-id "$certificate" --query 'length(Versions)')" = 0 ]; then
@@ -28,15 +31,22 @@ fi
 echo "Deploying $COMMIT"
 # The files come from the same commit as the images. A new directory each time makes changed files take effect.
 commands=$(jq -n --arg commit "$COMMIT" --arg settings "$(output settings)" '{executionTimeout: ["1800"], commands: [
-    "set -eu", "cloud-init status --wait > /dev/null || true",
+    "set -eu",
+    # 2 means warnings only.
+    "started=0; cloud-init status --wait > /dev/null || started=$?",
+    "[ $started = 0 ] || [ $started = 2 ] || { echo The first start of the machine failed, see /var/log/cloud-init-output.log >&2; exit 1; }",
     "directory=/opt/utp/\($commit); rm -rf $directory; mkdir -p $directory",
     "curl -sfL https://codeload.github.com/fxavier/unified-tracking-platform/tar.gz/\($commit) | tar xz --strip-components 1 -C $directory",
     "bash $directory/infrastructure/terraform/on-machine.sh \($settings) \($commit)"]}')
 machine=$(output machine)
 command=$(aws ssm send-command --instance-ids "$machine" --document-name AWS-RunShellScript --parameters "$commands" --query Command.CommandId --output text)
+attempts=0
 while sleep 5; do
-    result=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$machine" --output json 2> /dev/null) || continue
-    case $(jq -r .Status <<< "$result") in Pending | InProgress | Delayed) ;; *) break ;; esac
+    if result=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$machine" --output json 2>&1); then
+        case $(jq -r .Status <<< "$result") in Pending | InProgress | Delayed) ;; *) break ;; esac
+    fi
+    # 35 minutes: longer than the command may run. An expired session would otherwise be asked for ever.
+    [ $((attempts += 1)) -lt 420 ] || { printf 'Gave up waiting for command %s. The last answer:\n%s\n' "$command" "$result" >&2; exit 1; }
 done
 jq -r '.StandardOutputContent, .StandardErrorContent' <<< "$result"
 [ "$(jq -r .Status <<< "$result")" = Success ] || { echo "The deployment failed" >&2; exit 1; }

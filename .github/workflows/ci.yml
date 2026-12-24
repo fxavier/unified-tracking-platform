@@ -38,7 +38,6 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-  # Builds the images once. What is scanned and tested here is exactly what is published.
   infrastructure:
     runs-on: ubuntu-latest
     steps:
@@ -54,8 +53,9 @@ jobs:
           terraform utp test
       - run: shellcheck infrastructure/terraform/*.sh
 
+  # Builds the images once. What is scanned and tested here is exactly what is published.
   images:
-    needs: [backend, web]
+    needs: [backend, web, infrastructure]
     runs-on: ubuntu-latest
     permissions:
       contents: read

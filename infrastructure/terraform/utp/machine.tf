@@ -13,6 +13,8 @@ resource "aws_instance" "this" {
     #!/bin/sh
     set -eu
     export DEBIAN_FRONTEND=noninteractive
+    # Attaching the Elastic IP changes the machine's address and can cut a download.
+    echo 'Acquire::Retries "10";' > /etc/apt/apt.conf.d/80-retries
     apt-get update
     apt-get install -y docker.io docker-compose-v2 jq
     snap install aws-cli --classic

@@ -2,8 +2,10 @@ terraform {
   required_version = ">= 1.11"
   backend "s3" {
     # The bucket comes from bootstrap.yml: terraform init -backend-config=bucket=<StateBucket>
-    key          = "staging.tfstate"
-    region       = "eu-west-1"
+    key    = "staging.tfstate"
+    region = "eu-west-1"
+    # The provider's profile below does not apply here.
+    profile      = "utp-staging"
     encrypt      = true
     use_lockfile = true
   }
