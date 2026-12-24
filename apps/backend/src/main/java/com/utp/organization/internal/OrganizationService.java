@@ -6,6 +6,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 import com.utp.audit.Audit;
 import com.utp.organization.CurrentMember;
@@ -36,6 +37,7 @@ class OrganizationService {
     private final TransactionTemplate transaction;
     private final JdbcClient jdbc;
     private final Clock clock;
+    private final ReentrantLock renaming = new ReentrantLock();
 
     OrganizationService(SupportAccess support, OrganizationRepository organizations, MemberRepository members, IdentityProvider identities,
             Audit audit, TransactionTemplate transaction, JdbcClient jdbc, Clock clock) {
@@ -94,6 +96,41 @@ class OrganizationService {
     }
 
     OrganizationView update(String name, ZoneId timeZone, Integer retentionDays) {
+        if (name == null) {
+            return save(null, timeZone, retentionDays);
+        }
+        // Two renames at once could otherwise leave one name here and the other in Keycloak.
+        // ponytail: one lock for all organizations in this process. Lock per organization in the database when the
+        // backend runs more than once.
+        renaming.lock();
+        try {
+            var before = current().name();
+            if (name.equals(before)) {
+                return save(null, timeZone, retentionDays);
+            }
+            try {
+                // First, because only Keycloak knows whether the name is free.
+                identities.renameOrganization(Tenant.id(), name);
+                return save(name, timeZone, retentionDays);
+            } catch (RuntimeException e) {
+                undoRename(before, e);
+                throw e;
+            }
+        } finally {
+            renaming.unlock();
+        }
+    }
+
+    /** If this fails too, UTP still has the old name, so trying the same rename again repairs Keycloak. */
+    private void undoRename(String before, RuntimeException cause) {
+        try {
+            identities.renameOrganization(Tenant.id(), before);
+        } catch (RuntimeException e) {
+            cause.addSuppressed(e);
+        }
+    }
+
+    private OrganizationView save(String name, ZoneId timeZone, Integer retentionDays) {
         return transaction.execute(status -> {
             var organization = organizations.findById(Tenant.id()).orElseThrow();
             organization.update(name, timeZone, retentionDays);
