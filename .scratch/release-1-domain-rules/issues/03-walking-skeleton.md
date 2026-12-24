@@ -16,8 +16,10 @@
 
 ## Comments
 
-2026-12-24: Built and verified locally: 5 of 5 backend tests, the web build, and the running stack in a browser with everything up, the database stopped and the backend stopped. The CI workflow is written but has never run, because there is no remote.
+2026-12-24: Built and verified locally: 5 of 5 backend tests, the web build, and the running stack in a browser with everything up, the database stopped and the backend stopped. The CI workflow had not run at this point.
 
 The criterion about replacing the clock, email, Traccar and Keycloak in tests moved to the tickets that first use them (04, 06, 15, 16). Nothing exists yet to replace.
 
 The browser check first failed: with the database stopped, requests waited 30 seconds and the page kept showing it as available. The connection pool now gives up after 3 seconds, and the check passes.
+
+2026-12-24: Pushed to GitHub. CI was triggered, but GitHub did not start the jobs because of a billing problem on the account (run 51574152863). The same commands were run from a fresh clone instead. Remaining: a green CI run once billing is fixed.

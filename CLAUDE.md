@@ -15,7 +15,7 @@ UTP (Unified Tracking Platform) is a multi-tenant vehicle-tracking product for M
 
 The target repository layout is in §12 (`apps/backend`, `apps/web`, `infrastructure`, `docs`).
 
-**Git:** this folder is its own repository, with no remote yet. If git ever resolves to `/Users/xavier`, stop: that is an unrelated project.
+**Git:** this folder is its own repository, with the private remote `fxavier/unified-tracking-platform`. If git ever resolves to `/Users/xavier`, stop: that is an unrelated project.
 
 ## Commands
 
