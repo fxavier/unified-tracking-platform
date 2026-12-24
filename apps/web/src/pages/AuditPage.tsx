@@ -61,16 +61,28 @@ export const actions: Record<string, string> = {
 export function AuditPage() {
   const api = useApi()
   const { id, timeZone } = useOrganization()
-  // Members under the name they have now. Something deleted has no name any more and shows as its identifier.
+  const members = useMembers()
+  // Something deleted has no name any more and shows as its identifier.
   const names = new Map([
-    ...(useMembers().data ?? []).map(({ userId, name }) => [userId, name] as const),
+    ...(members.data ?? []).map(({ userId, name }) => [userId, name] as const),
     ...(useEntities().data ?? []).map(({ id, name }) => [id, name] as const),
   ])
-  const person = ({ actorId, staffName, memberName }: AuditEvent) =>
-    staffName
-      ? `${staffName} (UTP)`
-      : // Someone who has left is not among the members, and one whose account was deleted has an empty name there.
-        actorId && (names.get(actorId) || memberName || `Nome desconhecido (${actorId})`)
+  const person = ({ actorId, staffName, memberName }: AuditEvent) => {
+    if (!actorId) return null
+    const current = names.get(actorId)
+    const name = staffName ? `${staffName} (UTP)` : current || memberName
+    if (name && current) return name
+    // People choose their own name, so for anyone who is not a member now it does not prove who it was.
+    return (
+      <>
+        {name ?? (members.data && 'Nome desconhecido')}
+        <details className="text-xs text-slate-600">
+          <summary className="cursor-pointer whitespace-nowrap py-1">ID {actorId.slice(0, 8)}…</summary>
+          <span className="break-all">{actorId}</span>
+        </details>
+      </>
+    )
+  }
   const events = useInfiniteQuery({
     queryKey: [id, 'audit'],
     queryFn: ({ pageParam }) => api<Page<AuditEvent>>(`/audit-events${pageParam ? `?cursor=${pageParam}` : ''}`),
@@ -94,7 +106,7 @@ export function AuditPage() {
         )}
       </Table>
       {events.hasNextPage && <Button secondary onClick={() => void events.fetchNextPage()}>Ver mais</Button>}
-      <ErrorMessage error={events.error} />
+      <ErrorMessage error={events.error ?? members.error} />
     </Card>
   )
 }
