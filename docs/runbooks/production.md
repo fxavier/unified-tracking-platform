@@ -1,0 +1,62 @@
+# Running UTP in production
+
+One machine runs everything except the database and email. `infrastructure/production/compose.yml` describes it, and
+`infrastructure/production/test/run.sh` proves in CI that it works and exposes nothing private.
+
+Only two ports accept connections from outside: 443 (people) and 5027 (trackers, encrypted). Let the firewall allow only
+these two as well.
+
+## First installation
+
+1. **Machine:** Linux with Docker 27 or later and Docker's service enabled at startup. Copy `infrastructure/` to it.
+2. **Database:** PostgreSQL 18 with PostGIS 3.6, not reachable from the internet. Run `database.sql` once as its
+   administrator. The comment at its top shows how.
+3. **Map:** follow `map.md` and put `mozambique.pmtiles` in a directory of its own.
+4. **Tracker certificate:** run `tracker-certificate.sh /etc/utp/tls trackers.example.com`. Put `authority.pem` into every
+   tracker, and move `authority.key` to a safe place away from the server. The user with number 99 (the proxy) must be
+   able to read `tracker.pem`: `chown 99 tracker.pem`.
+5. **Settings:** copy `example.env` to `/etc/utp/production.env`, run `chmod 600` on it and fill in every value.
+6. **Domain:** point it at the machine. Caddy then gets the certificate by itself, through port 443.
+7. **Images:** they are at `ghcr.io/fxavier/utp-backend` and `utp-web`. If they are private, run `docker login ghcr.io`
+   with a token that may only read packages.
+8. **Start:** `infrastructure/production/deploy.sh /etc/utp/production.env <commit>`. The first start takes some minutes.
+9. **First sign-in:** open the domain as `UTP_PLATFORM_EMAIL`. Keycloak asks for a new password and a second factor.
+   Then remove `UTP_PLATFORM_PASSWORD` from use: it no longer works, but the variable must keep some value.
+
+## New version
+
+`deploy.sh /etc/utp/production.env <commit>`, where the commit is one on `main` whose CI run is green. The script stops
+before changing anything when a setting or an image is missing, and ends by checking what is reachable from outside.
+People see an error for less than a minute. Trackers' positions are kept by Traccar and recovered afterwards.
+
+## Back to the previous version
+
+`deploy.sh /etc/utp/production.env <previous commit>`
+
+This works because every migration must leave the database usable by the version before it. So a column is removed or
+renamed in two releases: first the code stops using it, and only the next release removes it. If a release broke this
+rule, restore the database instead.
+
+## Keycloak's and Traccar's own screens
+
+They answer only on the machine itself. Open a tunnel and then the address in your browser:
+
+| | Tunnel | Address |
+|---|---|---|
+| Keycloak | `ssh -L 8090:127.0.0.1:8090 <machine>` | <http://localhost:8090/auth/admin/> |
+| Traccar | `ssh -L 8092:127.0.0.1:8092 <machine>` | <http://localhost:8092/> |
+
+Never open these ports in the firewall.
+
+## Changing a secret
+
+Change it in the env file and run `deploy.sh` with the present version. Two need more:
+
+- **Database passwords:** change them in the database first (`ALTER ROLE ... PASSWORD ...`).
+- **`UTP_KEYCLOAK_CLIENT_SECRET` and the mail settings:** Keycloak read them only when it created the realm. Change them
+  in its console too: Clients, `utp-backend`, Credentials; and Realm settings, Email.
+
+## Logs
+
+`docker compose -p utp-production logs --since 1h backend`. Each part keeps at most 100 MB. They never contain
+coordinates, tokens or raw messages from trackers.

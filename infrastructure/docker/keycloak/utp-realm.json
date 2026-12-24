@@ -11,7 +11,11 @@
   "internationalizationEnabled": true,
   "supportedLocales": ["pt", "en"],
   "defaultLocale": "pt",
-  "smtpServer": { "host": "mail", "port": "1025", "from": "utp@utp.local", "fromDisplayName": "UTP" },
+  "smtpServer": { "host": "${UTP_SMTP_HOST:mail}", "port": "${UTP_SMTP_PORT:1025}", "from": "${UTP_MAIL_FROM:utp@utp.local}",
+    "user": "${UTP_SMTP_USERNAME:}",
+    "password": "${UTP_SMTP_PASSWORD:}",
+    "auth": "${UTP_SMTP_TLS:false}",
+    "starttls": "${UTP_SMTP_TLS:false}", "fromDisplayName": "UTP" },
   "roles": { "realm": [{ "name": "platform-admin" }] },
   "clients": [
     {
@@ -20,11 +24,11 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "fullScopeAllowed": true,
-      "redirectUris": ["http://localhost:8080/*", "http://localhost:5173/*"],
+      "redirectUris": ["${UTP_PUBLIC_ORIGIN:http://localhost:8080}/*", "${UTP_DEV_ORIGIN:http://localhost:5173}/*"],
       "webOrigins": ["+"],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://localhost:8080/*##http://localhost:5173/*"
+        "post.logout.redirect.uris": "${UTP_PUBLIC_ORIGIN:http://localhost:8080}/*##${UTP_DEV_ORIGIN:http://localhost:5173}/*"
       },
       "protocolMappers": [
         {
@@ -50,7 +54,7 @@
     },
     {
       "clientId": "utp-backend",
-      "secret": "utp-backend",
+      "secret": "${UTP_KEYCLOAK_CLIENT_SECRET:utp-backend}",
       "serviceAccountsEnabled": true,
       "standardFlowEnabled": false,
       "defaultClientScopes": ["basic", "roles", "kc-admin-api"]
@@ -64,14 +68,16 @@
       "clientRoles": { "realm-management": ["manage-users", "view-users", "query-users", "manage-organizations", "view-organizations"] }
     },
     {
-      "username": "platform@utp.local",
-      "email": "platform@utp.local",
+      "username": "${UTP_PLATFORM_EMAIL:platform@utp.local}",
+      "email": "${UTP_PLATFORM_EMAIL:platform@utp.local}",
       "firstName": "Platform",
       "lastName": "Administrator",
       "emailVerified": true,
       "enabled": true,
       "realmRoles": ["platform-admin"],
-      "credentials": [{ "type": "password", "value": "platform" }]
+      "requiredActions": ["${UTP_PLATFORM_ACTION:NONE}"],
+      "credentials": [{ "type": "password", "value": "${UTP_PLATFORM_PASSWORD:platform}",
+          "temporary": "${UTP_PLATFORM_PASSWORD_TEMPORARY:false}" }]
     }
   ]
 }

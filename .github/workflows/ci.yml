@@ -37,3 +37,37 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       - run: npm run build
+
+  # Builds the images once. What is scanned and tested here is exactly what is published.
+  images:
+    needs: [backend, web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SOURCE: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          docker build -t "local/utp-backend:$GITHUB_SHA" --label "$SOURCE" apps/backend
+          docker build -t "local/utp-web:$GITHUB_SHA" --label "$SOURCE" apps/web
+      - name: Look for critical vulnerabilities that have a fix
+        run: |
+          for image in utp-backend utp-web; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              anchore/grype@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77 \
+              "docker:local/$image:$GITHUB_SHA" --only-fixed --fail-on critical
+          done
+      - name: Start production from these images and test it
+        run: infrastructure/production/test/run.sh "$GITHUB_SHA"
+      - name: Publish
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for image in utp-backend utp-web; do
+            docker tag "local/$image:$GITHUB_SHA" "ghcr.io/$GITHUB_REPOSITORY_OWNER/$image:$GITHUB_SHA"
+            docker push "ghcr.io/$GITHUB_REPOSITORY_OWNER/$image:$GITHUB_SHA"
+          done

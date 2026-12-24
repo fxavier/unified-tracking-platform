@@ -1,0 +1,130 @@
+# The whole of production on one machine, except the database and email (specification §3.1).
+# Start it with deploy.sh. Every value comes from an env file outside this repository; example.env explains each one.
+name: utp-production
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 20m, max-file: "5" }
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  web:
+    <<: *service
+    image: ${UTP_REGISTRY:-ghcr.io/fxavier}/utp-web:${UTP_VERSION:?UTP_VERSION is missing, use deploy.sh}
+    environment:
+      UTP_SITE: https://${UTP_DOMAIN:?UTP_DOMAIN is missing}
+      UTP_TLS: ${UTP_TLS:-}
+    ports:
+      - "${UTP_HTTPS_PORT:-443}:443"
+    volumes:
+      - certificates:/data
+      - ${UTP_MAP_DIR:?UTP_MAP_DIR is missing}:/map:ro
+    depends_on: [backend, keycloak]
+
+  # Trackers speak their own protocol, so this only removes the encryption.
+  tracker-tls:
+    <<: *service
+    image: haproxy:3.2.29-alpine
+    ports:
+      - "${UTP_TRACKER_PORT:-5027}:5027"
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ${UTP_TRACKER_PEM:?UTP_TRACKER_PEM is missing}:/etc/tracker.pem:ro
+    depends_on: [traccar]
+
+  backend:
+    <<: *service
+    image: ${UTP_REGISTRY:-ghcr.io/fxavier}/utp-backend:${UTP_VERSION:?UTP_VERSION is missing, use deploy.sh}
+    environment:
+      UTP_DB_URL: ${UTP_DB_URL:?UTP_DB_URL is missing}
+      UTP_DB_APP_PASSWORD: ${UTP_DB_APP_PASSWORD:?UTP_DB_APP_PASSWORD is missing}
+      UTP_DB_OWNER_PASSWORD: ${UTP_DB_OWNER_PASSWORD:?UTP_DB_OWNER_PASSWORD is missing}
+      UTP_PUBLIC_URL: ${UTP_PUBLIC_URL:?UTP_PUBLIC_URL is missing}/
+      UTP_ISSUER: ${UTP_PUBLIC_URL}/auth/realms/utp
+      UTP_KEYCLOAK_URL: http://keycloak:8080/auth
+      UTP_KEYCLOAK_CLIENT_SECRET: ${UTP_KEYCLOAK_CLIENT_SECRET:?UTP_KEYCLOAK_CLIENT_SECRET is missing}
+      UTP_TRACCAR_URL: http://traccar:8082
+      UTP_TRACCAR_TOKEN: ${UTP_TRACCAR_TOKEN:?UTP_TRACCAR_TOKEN is missing}
+      UTP_TRACCAR_SECRET: ${UTP_TRACCAR_SECRET:?UTP_TRACCAR_SECRET is missing}
+      UTP_SMTP_HOST: ${UTP_SMTP_HOST:?UTP_SMTP_HOST is missing}
+      UTP_SMTP_PORT: ${UTP_SMTP_PORT:-587}
+      UTP_SMTP_USERNAME: ${UTP_SMTP_USERNAME:?UTP_SMTP_USERNAME is missing}
+      UTP_SMTP_PASSWORD: ${UTP_SMTP_PASSWORD:?UTP_SMTP_PASSWORD is missing}
+      UTP_SMTP_TLS: ${UTP_SMTP_TLS:-true}
+      UTP_MAIL_FROM: ${UTP_MAIL_FROM:?UTP_MAIL_FROM is missing}
+    depends_on:
+      keycloak: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/actuator/health"]
+      interval: 10s
+      retries: 30
+
+  keycloak:
+    <<: *service
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: start --import-realm
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: ${UTP_KEYCLOAK_DB_URL:?UTP_KEYCLOAK_DB_URL is missing}
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${UTP_KEYCLOAK_DB_PASSWORD:?UTP_KEYCLOAK_DB_PASSWORD is missing}
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_PROXY_HEADERS: xforwarded
+      KC_HOSTNAME: ${UTP_PUBLIC_URL}/auth
+      # Its console answers only through a tunnel to the machine. See docs/runbooks/production.md.
+      KC_HOSTNAME_ADMIN: http://localhost:8090/auth
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${UTP_KEYCLOAK_ADMIN_PASSWORD:?UTP_KEYCLOAK_ADMIN_PASSWORD is missing}
+      # Used once, when the realm is created.
+      UTP_PUBLIC_ORIGIN: ${UTP_PUBLIC_URL}
+      UTP_DEV_ORIGIN: ${UTP_PUBLIC_URL}
+      UTP_KEYCLOAK_CLIENT_SECRET: ${UTP_KEYCLOAK_CLIENT_SECRET}
+      UTP_PLATFORM_EMAIL: ${UTP_PLATFORM_EMAIL:?UTP_PLATFORM_EMAIL is missing}
+      UTP_PLATFORM_PASSWORD: ${UTP_PLATFORM_PASSWORD:?UTP_PLATFORM_PASSWORD is missing}
+      UTP_PLATFORM_PASSWORD_TEMPORARY: "true"
+      UTP_PLATFORM_ACTION: CONFIGURE_TOTP
+      UTP_SMTP_HOST: ${UTP_SMTP_HOST}
+      UTP_SMTP_PORT: ${UTP_SMTP_PORT:-587}
+      UTP_SMTP_USERNAME: ${UTP_SMTP_USERNAME}
+      UTP_SMTP_PASSWORD: ${UTP_SMTP_PASSWORD}
+      UTP_SMTP_TLS: ${UTP_SMTP_TLS:-true}
+      UTP_MAIL_FROM: ${UTP_MAIL_FROM}
+    ports: ["127.0.0.1:8090:8080"]
+    volumes:
+      - ../docker/keycloak/utp-realm.json:/opt/keycloak/data/import/utp-realm.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /auth/realms/utp HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 5s
+      retries: 60
+
+  traccar:
+    <<: *service
+    image: traccar/traccar:6.16
+    user: "1000"
+    environment:
+      # These win over the same settings in the file, whose secrets are for development.
+      CONFIG_USE_ENVIRONMENT_VARIABLES: "true"
+      DATABASE_DRIVER: org.postgresql.Driver
+      DATABASE_URL: ${UTP_TRACCAR_DB_URL:?UTP_TRACCAR_DB_URL is missing}
+      DATABASE_USER: traccar
+      DATABASE_PASSWORD: ${UTP_TRACCAR_DB_PASSWORD:?UTP_TRACCAR_DB_PASSWORD is missing}
+      FORWARD_HEADER: "X-Traccar-Secret: ${UTP_TRACCAR_SECRET}"
+      WEB_SERVICE_ACCOUNT_TOKEN: ${UTP_TRACCAR_TOKEN}
+      # To Docker, which limits its size, and not to files.
+      LOGGER_CONSOLE: "true"
+    ports: ["127.0.0.1:8092:8082"]
+    # What it writes there is of no use after a restart. Positions are in the database.
+    tmpfs: ["/opt/traccar/override:uid=1000", "/opt/traccar/data:uid=1000", "/opt/traccar/logs:uid=1000"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8082/api/server"]
+      interval: 10s
+      retries: 30
+    volumes:
+      - ../docker/traccar/traccar.xml:/opt/traccar/conf/traccar.xml:ro
+
+volumes:
+  certificates:

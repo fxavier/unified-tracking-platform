@@ -1,15 +1,17 @@
-:80 {
-	# Keycloak's administration console is not public (specification §8.1).
-	@private path /auth/admin /auth/admin/* /auth/realms/master /auth/realms/master/*
+# Port 80 in development. In production an https address, for which Caddy gets the certificate by itself.
+{$UTP_SITE::80} {
+	{$UTP_TLS}
+	@backend path /api/* /actuator/health
+	handle @backend {
+		reverse_proxy backend:8080
+	}
+	# Keycloak's administration console, and what Traccar uses, are not public (specification §8.1).
+	@private path /internal /internal/* /actuator /actuator/* /auth/admin /auth/admin/* /auth/realms/master /auth/realms/master/*
 	handle @private {
 		respond 404
 	}
 	handle /auth/* {
 		reverse_proxy keycloak:8080
-	}
-	@backend path /api/* /actuator/health
-	handle @backend {
-		reverse_proxy backend:8080
 	}
 	# The map of Mozambique. A missing file must be a 404, not the web app.
 	handle_path /map/* {
@@ -29,6 +31,7 @@
 		encode
 		# Nothing may be loaded from or sent to anyone else, the map included (ADR-016). MapLibre styles its controls in line.
 		header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+		header Strict-Transport-Security "max-age=31536000"
 		header X-Content-Type-Options nosniff
 		header Referrer-Policy same-origin
 		header Cache-Control no-cache
