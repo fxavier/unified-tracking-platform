@@ -11,12 +11,17 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.utp.organization.Tenant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.ConfigurableTransactionManager;
+import org.springframework.transaction.TransactionExecution;
+import org.springframework.transaction.TransactionExecutionListener;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.ResourceAccessException;
 
@@ -95,6 +100,59 @@ class OrganizationTests extends HttpTest {
 
         assertThat(name(ana)).isEqualTo(before);
         assertThat(identities.organizations).containsEntry(ana.organizationId(), before);
+    }
+
+    @Test
+    void aRenameThatUtpStoredWithoutConfirmationKeepsTheNewNameOnBothSides() {
+        var ana = newOrganization();
+        var after = "Renamed " + UUID.randomUUID();
+        var renamed = new AtomicBoolean();
+        identities.afterRename = () -> {
+            identities.afterRename = () -> { };
+            renamed.set(true);
+        };
+        // As when the connection drops after PostgreSQL has committed.
+        var manager = (ConfigurableTransactionManager) transactions.getTransactionManager();
+        var listeners = List.copyOf(manager.getTransactionExecutionListeners());
+        manager.addListener(new TransactionExecutionListener() {
+            @Override
+            public void afterCommit(TransactionExecution transaction, Throwable failure) {
+                if (renamed.getAndSet(false)) {
+                    throw new TransactionSystemException("The commit was not confirmed");
+                }
+            }
+        });
+        try {
+            patch(ana, "/organization", Map.of("name", after)).expectStatus().is5xxServerError();
+        } finally {
+            manager.setTransactionExecutionListeners(listeners);
+        }
+
+        assertThat(name(ana)).isEqualTo(after);
+        assertThat(identities.organizations).containsEntry(ana.organizationId(), after);
+    }
+
+    @Test
+    void aSlowRenameDoesNotHoldUpTheSettingsOfOthers() {
+        var ana = newOrganization();
+        var other = newOrganization();
+        var othersName = name(other);
+        var saved = new AtomicBoolean();
+        try (var thread = Executors.newSingleThreadExecutor()) {
+            identities.afterRename = () -> {
+                identities.afterRename = () -> { };
+                var saving = thread.submit(() -> patch(other, "/organization", Map.of("name", othersName, "retentionDays", 30))
+                        .expectStatus().isOk());
+                try {
+                    saving.get(5, TimeUnit.SECONDS);
+                    saved.set(true);
+                } catch (Exception e) {
+                    // Asserted below, because here it would only fail the rename.
+                }
+            };
+            patch(ana, "/organization", Map.of("name", "Renamed " + UUID.randomUUID())).expectStatus().isOk();
+        }
+        assertThat(saved).isTrue();
     }
 
     @Test

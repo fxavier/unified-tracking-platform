@@ -96,7 +96,8 @@ class OrganizationService {
     }
 
     OrganizationView update(String name, ZoneId timeZone, Integer retentionDays) {
-        if (name == null) {
+        // Before the lock, so that a slow rename does not hold up the other settings of others.
+        if (name == null || name.equals(current().name())) {
             return save(null, timeZone, retentionDays);
         }
         // Two renames at once could otherwise leave one name here and the other in Keycloak.
@@ -104,27 +105,24 @@ class OrganizationService {
         // backend runs more than once.
         renaming.lock();
         try {
-            var before = current().name();
-            if (name.equals(before)) {
-                return save(null, timeZone, retentionDays);
-            }
-            try {
-                // First, because only Keycloak knows whether the name is free.
-                identities.renameOrganization(Tenant.id(), name);
-                return save(name, timeZone, retentionDays);
-            } catch (RuntimeException e) {
-                undoRename(before, e);
-                throw e;
-            }
+            // First, because only Keycloak knows whether the name is free.
+            identities.renameOrganization(Tenant.id(), name);
+            return save(name, timeZone, retentionDays);
+        } catch (RuntimeException e) {
+            matchKeycloak(e);
+            throw e;
         } finally {
             renaming.unlock();
         }
     }
 
-    /** If this fails too, UTP still has the old name, so trying the same rename again repairs Keycloak. */
-    private void undoRename(String before, RuntimeException cause) {
+    /**
+     * Gives Keycloak the name that UTP has now: usually the old one, but the new one when it was stored and only the
+     * confirmation was lost. If this fails too, both have the new name or trying the same rename again repairs it.
+     */
+    private void matchKeycloak(RuntimeException cause) {
         try {
-            identities.renameOrganization(Tenant.id(), before);
+            identities.renameOrganization(Tenant.id(), current().name());
         } catch (RuntimeException e) {
             cause.addSuppressed(e);
         }

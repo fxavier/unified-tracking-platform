@@ -19,15 +19,15 @@ Renaming organization A to B changes only UTP. Keycloak keeps the name A, so cre
 
 2026-12-24: Found in the review of pull request #1.
 
-2026-12-24: Done. Keycloak is renamed first, because only it knows whether the name is free, and is renamed back when UTP cannot store the name. If that fails too, UTP still has the old name and trying the same rename again repairs Keycloak. Only the name changes there: Keycloak refuses another alias, which is the key of the claim in tokens. A blank name is now refused with a 400.
+2026-12-24: Done. Keycloak is renamed first, because only it knows whether the name is free, and when the request then fails it gets the name that UTP has at that moment: the old one, or the new one if only the confirmation was lost. If that fails too, both have the new name or trying the same rename again repairs Keycloak. Only the name changes there: Keycloak refuses another alias, which is the key of the claim in tokens. A blank name is now refused with a 400.
 
 Tests, in the order of the criteria, in `OrganizationTests` unless stated:
 
 1. `renamingAnOrganizationFreesItsOldName`; `KeycloakTests.renamesAnOrganizationAndFreesItsName`
 2. `aNameThatAnotherOrganizationHasIsRefusedAndNothingChanges`; `KeycloakTests.refusesANameThatAnotherOrganizationHas`
-3. `aRenameThatUtpCannotStoreIsUndoneInKeycloak`, `aRenameWhoseAnswerWasLostSucceedsWhenItIsTriedAgain`
+3. `aRenameThatUtpCannotStoreIsUndoneInKeycloak`, `aRenameThatUtpStoredWithoutConfirmationKeepsTheNewNameOnBothSides`, `aRenameWhoseAnswerWasLostSucceedsWhenItIsTriedAgain`
 4. `twoRenamesAtOnceLeaveTheSameNameOnBothSides`, `savingOtherSettingsDoesNotUndoARename`
-5. `otherSettingsAreSavedWhileKeycloakIsDown`
+5. `otherSettingsAreSavedWhileKeycloakIsDown`, `aSlowRenameDoesNotHoldUpTheSettingsOfOthers`
 6. `renamingAnOrganizationFreesItsOldName` uses the token from before the rename; `KeycloakTests.renamesAnOrganizationAndFreesItsName` proves that the identifier, alias and members stay
 
-Limit: the lock that puts renames in order works within one backend process. An organization renamed before this change keeps its old name in Keycloak until it is renamed again.
+Limit: the lock that puts renames in order works within one backend process. If undoing a rename times out here but still completes in Keycloak after a successful retry, the names differ; this is very unlikely. An organization renamed before this change keeps its old name in Keycloak until it is renamed again.
