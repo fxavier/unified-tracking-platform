@@ -68,22 +68,25 @@ public class PositionIngestion {
                     .filter(position -> source.isPresent() && source.get().owns(position.recordedAt())).toList();
             // Nothing about the others is kept, because they belong to nobody, or to an organization that had the tracker before.
             unknown.increment(batch.getValue().size() - owned.size());
-            if (!owned.isEmpty()) {
+            // Judged apart from the place, which may be an old one that the tracker had with a previous owner.
+            var reportedAt = batch.getValue().stream().map(IncomingPosition::reportedAt)
+                    .filter(at -> source.isPresent() && source.get().owns(at)).max(Comparator.naturalOrder());
+            if (!owned.isEmpty() || reportedAt.isPresent()) {
                 stored += Tenant.callAs(source.get().organizationId(), () ->
-                        transaction.execute(status -> store(source.get().sourceId(), batch.getKey().getLast(), owned)));
+                        transaction.execute(status -> store(source.get().sourceId(), batch.getKey().getLast(), owned, reportedAt)));
             }
         }
         return stored;
     }
 
-    private int store(UUID sourceId, String externalId, List<IncomingPosition> batch) {
+    /** @param lastReport when the tracker last reported, whether or not UTP can use or already has what it sent */
+    private int store(UUID sourceId, String externalId, List<IncomingPosition> batch, Optional<Instant> lastReport) {
         var now = clock.instant();
         locks.source(externalId);
         var erased = erasures.ofSource(externalId);
         var suspensions = organizations.suspensions();
         // Sorted by entity, so that two transactions always take the locks below in the same order.
         var byEntity = new TreeMap<UUID, List<IncomingPosition>>();
-        var quarantined = false;
         for (var position : batch) {
             // Before anything is stored, the quarantine included.
             if (erased.test(position.recordedAt()) || suspensions.discard(position.recordedAt(), now)) {
@@ -94,9 +97,15 @@ public class PositionIngestion {
             if (entity.isPresent()) {
                 byEntity.computeIfAbsent(entity.get(), id -> new ArrayList<>()).add(position);
             } else {
-                quarantined |= quarantine(sourceId, position, problem == null ? "NO_ASSIGNMENT" : problem, now);
+                quarantine(sourceId, position, problem == null ? "NO_ASSIGNMENT" : problem, now);
             }
         }
+        // Reconciliation and repeated deliveries bring reports that UTP already has. Their time says that they are old.
+        var reportedAt = lastReport.map(at -> noLaterThan(now, at))
+                .filter(at -> !erased.test(at) && !suspensions.discard(at, now));
+        var carrier = reportedAt.flatMap(at -> sources.entityAt(sourceId, at));
+        // Also when there is nothing to store for it, so that its lock is taken in order.
+        carrier.ifPresent(entityId -> byEntity.computeIfAbsent(entityId, id -> new ArrayList<>()));
         int total = 0;
         for (var entry : byEntity.entrySet()) {
             var entityId = entry.getKey();
@@ -121,16 +130,18 @@ public class PositionIngestion {
                 var positions = fresh.stream().map(position -> toPosition(entityId, position)).toList();
                 processors.forEach(processor -> processor.process(entityId, positions));
             }
-            if (!stored.isEmpty()) {
-                conditions.heard(entityId, now);
+            if (carrier.filter(entityId::equals).isPresent()) {
+                conditions.heard(entityId, reportedAt.get(), now);
             }
             total += stored.size();
         }
-        // Reconciliation reads positions again that UTP already has, which says nothing about the tracker now.
-        if (total > 0 || quarantined) {
-            sources.reported(sourceId, now);
-        }
+        reportedAt.ifPresent(at -> sources.reported(sourceId, at));
         return total;
+    }
+
+    /** The provider's clock may be slightly ahead. */
+    private static Instant noLaterThan(Instant now, Instant at) {
+        return at.isAfter(now) ? now : at;
     }
 
     private static String problemWith(IncomingPosition position, Instant now) {
@@ -187,19 +198,18 @@ public class PositionIngestion {
                         """)
                 .params(entityId, Tenant.id(), sourceId, Timestamp.from(position.recordedAt()), Timestamp.from(now),
                         position.longitude(), position.latitude(), position.accuracyMeters(), position.speedKmh(),
-                        position.heading(), position.batteryPercentage(), position.ignition(), Timestamp.from(now))
+                        position.heading(), position.batteryPercentage(), position.ignition(), Timestamp.from(noLaterThan(now, position.reportedAt())))
                 .update();
     }
 
-    /** @return false when it was already there */
-    private boolean quarantine(UUID sourceId, IncomingPosition position, String reason, Instant now) {
-        return jdbc.sql("""
+    private void quarantine(UUID sourceId, IncomingPosition position, String reason, Instant now) {
+        jdbc.sql("""
                         INSERT INTO position_quarantine (id, organization_id, source_id, event_id, recorded_at, reason, payload, received_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?) ON CONFLICT DO NOTHING
                         """)
                 .params(UUID.randomUUID(), Tenant.id(), sourceId, position.eventId(), Timestamp.from(position.recordedAt()),
                         reason, json.writeValueAsString(position), Timestamp.from(now))
-                .update() == 1;
+                .update();
     }
 
     private static Position toPosition(UUID entityId, IncomingPosition p) {

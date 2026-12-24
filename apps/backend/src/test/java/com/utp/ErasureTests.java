@@ -96,6 +96,23 @@ class ErasureTests extends HttpTest {
     }
 
     @Test
+    void aTrackerThatRepeatsAnErasedPlaceIsNotOffline() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        report(truck, now.minusSeconds(7200), -25.9, 32.6);
+        report(truck, now.minusSeconds(600), -25.9, 32.6);
+        // The latest position is after the erased period, and Traccar repeats one inside it.
+        erase(admin, truck, now.minusSeconds(9000), now.minusSeconds(3600)).expectStatus().isAccepted();
+        clock.advance(Duration.ofMinutes(100));
+        report(truck, now.minusSeconds(7200), -25.9, 32.6);
+        clock.advance(Duration.ofMinutes(100));
+        runJob("ConditionMonitor.checkForSilence");
+        assertThat(alerts(admin)).isEmpty();
+        assertThat(positions(admin, truck.entityId())).hasSize(1);
+        assertThat(quarantined(admin)).isZero();
+    }
+
+    @Test
     void erasedPositionsNeverComeBack() {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);

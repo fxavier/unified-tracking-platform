@@ -71,7 +71,7 @@ A request to a person to become a member of an organization. Until they accept i
 _Avoid_: Pending member, request
 
 **Offline**:
-The condition of a tracked entity whose source has been silent for longer than expected. It says nothing about the cause: no signal and a disabled tracker look the same.
+The condition of a tracked entity whose source has been silent for longer than expected. It says nothing about the cause: no signal and a disabled tracker look the same. A source that reports without knowing where it is, is not silent.
 _Avoid_: Disconnected, inactive, lost
 
 **Power disconnected**:

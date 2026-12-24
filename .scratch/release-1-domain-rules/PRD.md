@@ -131,7 +131,7 @@ Drivers' privacy is protected in practice: viewing history requires a purpose, e
 - Occurrence alerts: geofence entered, geofence exited. One per crossing, with no limit on unresolved ones. Processing the same crossing twice must not create a second alert.
 - The endpoint for resolving an alert is removed. Acknowledging records who and when, and is independent of whether the condition has ended.
 - `tracking` publishes an event when a condition starts and another when it ends. This keeps ADR-014: transitions only, never one per position.
-- Offline defaults to 2 hours of silence with ignition on, and 24 hours with ignition off or unknown. Silence is measured from when the last position was received.
+- Offline defaults to 2 hours of silence with ignition on, and 24 hours with ignition off or unknown. Silence is measured from when the source last reported, even if it did not know where it was.
 - Power disconnected applies only to sources that report it, and is conditional on the pilot (see Further Notes).
 
 **Alert emails**
