@@ -196,7 +196,7 @@ class CrossingAlertTests extends HttpTest {
 
         post(operator, "/alerts/" + id + "/acknowledge", null).expectStatus().isNoContent();
         var acknowledged = alerts(admin).getFirst();
-        assertThat(acknowledged).containsEntry("acknowledgedByName", "Test Person").containsEntry("endedAt", null);
+        assertThat(acknowledged).containsEntry("acknowledgedByName", "Test OPERATOR").containsEntry("endedAt", null);
         assertThat(acknowledged.get("acknowledgedAt")).isNotNull();
         clock.advance(Duration.ofMinutes(5));
         post(admin, "/alerts/" + id + "/acknowledge", null).expectStatus().isNoContent();
