@@ -7,3 +7,4 @@ dist/
 .env
 /build/
 *.pmtiles
+.claude/worktrees/
