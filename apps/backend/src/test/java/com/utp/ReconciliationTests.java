@@ -164,7 +164,9 @@ class ReconciliationTests extends HttpTest {
         report(theirs, now.minusSeconds(500), -25.91, 32.6);
         assertThat(recordedTimes(next, theirs)).isEmpty();
         assertThat(HttpTest.<List<?>>read(get(next, "/tracking/quarantine"), "$")).isEmpty();
-        report(theirs, Instant.now().plusSeconds(1), -25.91, 32.6);
+        // The new owner has the tracker once the clock tolerance has passed since the revocation.
+        clock.advance(Duration.ofMinutes(10));
+        report(theirs, clock.instant(), -25.91, 32.6);
         assertThat(HttpTest.<List<?>>read(get(next, "/tracking/latest"), "$.positions")).hasSize(1);
         post(previous, "/sources", Map.of("externalId", truck.imei())).expectStatus().isEqualTo(409);
     }

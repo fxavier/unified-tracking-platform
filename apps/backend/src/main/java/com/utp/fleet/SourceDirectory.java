@@ -1,6 +1,7 @@
 package com.utp.fleet;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -15,9 +16,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class SourceDirectory {
 
+    /** How far ahead of the real time a tracker's clock may be for what it recorded to be accepted. */
+    public static final Duration CLOCK_TOLERANCE = Duration.ofMinutes(5);
+
     /**
      * @param revokedAt null while in use
-     * @param availableFrom when this organization registered it, or null when no other had it before
+     * @param availableFrom from when it is this organization's: when it registered it, but not before the clock tolerance
+     *                      has passed since the previous one revoked it. Null when no other had it before
      */
     public record Source(UUID organizationId, UUID sourceId, Instant revokedAt, Instant availableFrom) {
 

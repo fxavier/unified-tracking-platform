@@ -3,12 +3,12 @@ package com.utp.fleet.internal;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
 import com.utp.audit.Audit;
 import com.utp.fleet.EntityAccess;
+import com.utp.fleet.SourceDirectory;
 import com.utp.fleet.internal.AssignmentRepository.AssignmentView;
 import com.utp.fleet.internal.AssignmentRepository.SourceView;
 import com.utp.organization.CurrentMember;
@@ -62,14 +62,17 @@ class SourceService {
         var id = UUID.randomUUID();
         sources.saveAndFlush(new TrackingSource(id, Tenant.id(), externalId, model, clock.instant()));
         // The identifier is unique across organizations. A conflict must not say whose it is.
+        // The previous organization may hold positions dated up to the clock tolerance after it revoked the tracker, so
+        // another one has it only from then on. Their times never overlap, and an erasure stays within its own.
         var free = jdbc.sql("""
                         INSERT INTO source_directory AS d (provider, external_id, organization_id, source_id) VALUES ('traccar', ?, ?, ?)
                         ON CONFLICT (provider, external_id) DO UPDATE SET organization_id = EXCLUDED.organization_id,
                             source_id = EXCLUDED.source_id, revoked_at = NULL,
-                            available_from = CASE WHEN d.organization_id = EXCLUDED.organization_id THEN d.available_from ELSE CAST(? AS timestamptz) END
+                            available_from = CASE WHEN d.organization_id = EXCLUDED.organization_id THEN d.available_from ELSE greatest(CAST(? AS timestamptz), d.revoked_at + make_interval(secs => ?)) END
                         WHERE d.revoked_at IS NOT NULL
                         """)
-                .params(externalId, Tenant.id(), id, Timestamp.from(clock.instant())).update() == 1;
+                .params(externalId, Tenant.id(), id, Timestamp.from(clock.instant()), SourceDirectory.CLOCK_TOLERANCE.toSeconds())
+                .update() == 1;
         if (!free) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Conflicts with existing data");
         }
@@ -80,13 +83,11 @@ class SourceService {
     public void revoke(UUID id) {
         var source = lock(id);
         requireNoneHidden(id);
-        // As precise as the database, so that both tables get exactly the same moment.
-        var now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        source.revoke(now);
-        assignments.endCurrentOfSource(id, now);
+        source.revoke();
+        assignments.endCurrentOfSource(id, clock.instant());
         // What it records from now on is unknown to UTP, and the tracker can be registered again.
         jdbc.sql("UPDATE source_directory SET revoked_at = ? WHERE source_id = ? AND revoked_at IS NULL")
-                .params(Timestamp.from(now), id).update();
+                .params(Timestamp.from(clock.instant()), id).update();
         record("SOURCE_REVOKED", null);
     }
 
@@ -106,6 +107,8 @@ class SourceService {
     }
 
     public void endAssignment(UUID sourceId, UUID assignmentId, Instant to) {
+        // Or an end in the future could reopen what a revocation at the same moment has just ended.
+        lock(sourceId);
         var assignment = assignments(sourceId).stream().filter(a -> a.id().equals(assignmentId)).findFirst()
                 .orElseThrow(() -> new NotFoundException(assignmentId));
         if (!assignments.end(assignmentId, to == null ? clock.instant() : to, clock.instant())) {

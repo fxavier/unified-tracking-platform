@@ -21,7 +21,6 @@ class TrackingSource {
     @Enumerated(EnumType.STRING)
     private Status status = Status.ACTIVE;
     private Instant createdAt;
-    private Instant revokedAt;
 
     protected TrackingSource() {
     }
@@ -34,11 +33,8 @@ class TrackingSource {
         this.createdAt = createdAt;
     }
 
-    void revoke(Instant at) {
+    void revoke() {
         status = Status.REVOKED;
-        if (revokedAt == null) {
-            revokedAt = at;
-        }
     }
 
     boolean isActive() {
