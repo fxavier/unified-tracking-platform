@@ -19,7 +19,7 @@ The pilot (02) shows how often real trackers do this.
 - [x] The report counts for the entity that carries the tracker when it reports, even if the repeated place is from before the assignment, from another organization's time or erased. A place of the last two kinds is not stored (`ConditionAlertTests.aReportWithoutAFixCountsForWhateverCarriesTheTrackerNow`, `ReconciliationTests.aPlaceFromThePreviousOwnerIsNotStoredButShowsThatTheTrackerReports`, `ErasureTests.aTrackerThatRepeatsAnErasedPlaceIsNotOffline`)
 - [x] What is reported while recording is stopped by a suspension does not count (`SuspensionTests.whatIsReportedWhileRecordingIsStoppedDoesNotCountAsAReport`)
 - [x] UTP's staff see the time of the same last report (`ReconciliationTests.aMissedReportCountsFromWhenTraccarReceivedIt`, `SuspensionTests` as above)
-- [x] The map keeps the age of the last known place, and says when the tracker has reported since without a new one (the API in `aTrackerThatReportsWithoutAFixIsNotOffline`; the screen only by building it, not seen in a browser)
+- [x] The map keeps the age of the last known place, and says when the tracker last reported if that was clearly later (the API in `aTrackerThatReportsWithoutAFixIsNotOffline`; the screen was checked in a browser during review)
 
 ## Comments
 
@@ -32,4 +32,8 @@ Decisions: every report counts, also one that UTP cannot use for another reason 
 Limits:
 - The ignition and battery in a report without a fix are not used. A vehicle whose last known place had the ignition on is still offline after 2 hours of silence, although it was switched off in the garage.
 - An entity that has never had a place, or whose latest one was erased, has no offline alert, as before.
-- A report without a new place that Traccar failed to forward is found only by the reconciliation that reads everything, once a day or after an outage, unless the old place is recent. The next report ends the alert anyway.
+- A report without a new place that Traccar failed to forward is found only by the reconciliation that reads everything, once a day or after an outage, unless the old place is recent. Even that one asks only for places of the last 14 days, so a missed report that repeats an older place is never found. The next report ends the alert anyway.
+
+2026-12-24: The independent review checked the map in a browser, also at 390 px, with a real local Traccar: the place kept its age, the report was shown and no extra position was stored. Its findings are fixed:
+- The map now says "Última comunicação: há …", because a tracker that delivers a delayed place does have a new one. This wording was not seen in a browser again.
+- A report that arrives late ends an offline alert by the same rule that raises one, with the present ignition, assignment and reactivation. Tests: `ConditionAlertTests.delayedReportsThatArriveOneByOneEndTheAlertOnceTheSilenceIsShortEnough`, `aDelayedReportThatTheIgnitionIsOffAllowsTheLongerSilence`, `aMissedReportDoesNotRaiseASecondAlertWhenTheSilenceCountsFromTheAssignment`.

@@ -147,6 +147,57 @@ class ConditionAlertTests extends HttpTest {
         assertThat(alerts(admin)).hasSize(2);
     }
 
+    @Test
+    void delayedReportsThatArriveOneByOneEndTheAlertOnceTheSilenceIsShortEnough() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var fix = now();
+        report(truck, fix, Map.of("ignition", true));
+        silence(Duration.ofMinutes(131));
+        delayed(truck, fix, fix.plus(Duration.ofMinutes(10)), true);
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).as("silent for 121 minutes").isNull());
+        clock.advance(Duration.ofMinutes(4));
+        delayed(truck, fix, fix.plus(Duration.ofMinutes(20)), true);
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).as("silent for 115").isNotNull());
+    }
+
+    @Test
+    void aDelayedReportThatTheIgnitionIsOffAllowsTheLongerSilence() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var fix = now();
+        report(truck, fix, Map.of("ignition", true));
+        silence(Duration.ofMinutes(200));
+        assertThat(alerts(admin)).hasSize(1);
+        delayed(truck, fix.plusSeconds(60), fix.plusSeconds(60), false);
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNotNull());
+    }
+
+    @Test
+    void aMissedReportDoesNotRaiseASecondAlertWhenTheSilenceCountsFromTheAssignment() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var fix = now();
+        report(truck, fix, Map.of("ignition", true));
+        post(admin, "/sources/" + truck.sourceId() + "/revoke", null).expectStatus().isNoContent();
+        clock.advance(Duration.ofHours(5));
+        var assigned = now();
+        var imei = imei();
+        String other = read(post(admin, "/sources", Map.of("externalId", imei)).expectStatus().isCreated(), "$.id");
+        assign(admin, other, truck.entityId(), assigned.toString()).expectStatus().isCreated();
+        silence(Duration.ofMinutes(180));
+        assertThat(alerts(admin)).hasSize(1);
+        delayed(new Tracked(truck.entityId(), other, imei), fix, assigned.plus(Duration.ofMinutes(10)), true);
+        runJob("ConditionMonitor.checkForSilence");
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNull());
+    }
+
+    /** Traccar received it at the given time, but UTP only now. */
+    private void delayed(Tracked truck, Instant fix, Instant received, boolean ignition) {
+        report(truck.imei(), fix, -25.9, 32.6, Map.of("serverTime", received.toString(), "attributes", Map.of("ignition", ignition)))
+                .expectStatus().isNoContent();
+    }
+
     /** Traccar 6.16 sends the last known place and time again when the tracker does not know where it is. See TraccarTests. */
     private void repeat(Tracked truck, Instant fix, boolean valid) {
         report(truck.imei(), fix, -25.9, 32.6, Map.of("valid", valid, "attributes", Map.of("ignition", true))).expectStatus().isNoContent();

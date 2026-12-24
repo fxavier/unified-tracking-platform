@@ -99,7 +99,7 @@ export function MapPage() {
                 {formatAge(position.ageSeconds)}
                 {position.stale && <strong> (desatualizada)</strong>}
                 {position.ageSeconds - position.reportAgeSeconds > STALE_AFTER_SECONDS && (
-                  <div>Comunicou {formatAge(position.reportAgeSeconds)}, sem nova localização</div>
+                  <div>Última comunicação: {formatAge(position.reportAgeSeconds)}</div>
                 )}
               </td>
               <td>{position.speedKmh !== null && `${Math.round(position.speedKmh)} km/h`}</td>
