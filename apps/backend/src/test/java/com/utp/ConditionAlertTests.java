@@ -84,7 +84,7 @@ class ConditionAlertTests extends HttpTest {
     void aTrackerThatReportsWithoutAFixIsNotOffline(boolean valid) {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);
-        var fix = now();
+        var fix = now().truncatedTo(ChronoUnit.SECONDS);
         report(truck, fix, Map.of("ignition", true));
         for (int i = 0; i < 3; i++) {
             silence(Duration.ofMinutes(100));
