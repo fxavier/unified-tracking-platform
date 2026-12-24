@@ -50,7 +50,7 @@ function EmailChoice() {
 export function AlertsPage() {
   const api = useApi()
   const queries = useQueryClient()
-  const { id, timeZone } = useOrganization()
+  const { id, timeZone, role, permissions } = useOrganization()
   const names = new Map([...(useEntities().data ?? []), ...(useGeofences().data ?? [])].map(({ id, name }) => [id, name]))
   const alerts = useInfiniteQuery({
     queryKey: [id, 'alerts'],
@@ -65,7 +65,7 @@ export function AlertsPage() {
   })
   return (
     <Card title="Alertas">
-      <EmailChoice />
+      {role && <EmailChoice />}
       <Table headers={['Data', 'Veículo ou ativo', 'Alerta', 'Fim', 'Visto por']}>
         {alerts.data?.pages.flatMap(({ items }) =>
           items.map((alert) => (
@@ -81,7 +81,7 @@ export function AlertsPage() {
                 {alert.acknowledgedAt ? (
                   `${alert.acknowledgedByName}, ${formatTime(alert.acknowledgedAt, timeZone)}`
                 ) : (
-                  <Button secondary disabled={acknowledge.isPending} onClick={() => acknowledge.mutate(alert.id)}>
+                  permissions.includes('alerts:manage') && <Button secondary disabled={acknowledge.isPending} onClick={() => acknowledge.mutate(alert.id)}>
                     Marcar como visto
                   </Button>
                 )}

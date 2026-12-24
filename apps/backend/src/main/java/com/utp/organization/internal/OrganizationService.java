@@ -24,6 +24,11 @@ class OrganizationService {
     record Membership(OrganizationView organization, Role role, boolean allEntities) {
     }
 
+    /** All that UTP's staff see of an organization by default (ADR-0020). They need the time zone to state periods. */
+    record PlatformView(UUID id, String name, String timeZone, String status, long memberCount) {
+    }
+
+    private final SupportAccess support;
     private final OrganizationRepository organizations;
     private final MemberRepository members;
     private final IdentityProvider identities;
@@ -32,9 +37,10 @@ class OrganizationService {
     private final JdbcClient jdbc;
     private final Clock clock;
 
-    OrganizationService(OrganizationRepository organizations, MemberRepository members, IdentityProvider identities,
+    OrganizationService(SupportAccess support, OrganizationRepository organizations, MemberRepository members, IdentityProvider identities,
             Audit audit, TransactionTemplate transaction, JdbcClient jdbc, Clock clock) {
         this.jdbc = jdbc;
+        this.support = support;
         this.organizations = organizations;
         this.members = members;
         this.identities = identities;
@@ -61,9 +67,26 @@ class OrganizationService {
         }
     }
 
-    List<OrganizationView> all() {
+    // ponytail: a few queries for each organization. Keep the count on the organization when there are hundreds.
+    List<PlatformView> all() {
+        return everyOrganization().stream().map(organization -> Tenant.callAs(organization.id(), () -> new PlatformView(
+                organization.id(), organization.name(), organization.timeZone(), organization.status(),
+                transaction.execute(status -> members.count())))).toList();
+    }
+
+    /** Those that UTP's staff may look at now. */
+    List<OrganizationView> supported() {
+        return everyOrganization().stream().filter(organization -> organization.status().equals("ACTIVE")
+                && Tenant.callAs(organization.id(), support::until).isPresent()).toList();
+    }
+
+    private List<OrganizationView> everyOrganization() {
         return transaction.execute(status ->
                 organizations.findAllByOrderByName().stream().map(Organization::toView).toList());
+    }
+
+    boolean isSuspended(UUID id) {
+        return transaction.execute(status -> organizations.findById(id)).orElseThrow().toView().status().equals("SUSPENDED");
     }
 
     OrganizationView current() {

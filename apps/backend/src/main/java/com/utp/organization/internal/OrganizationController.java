@@ -41,9 +41,11 @@ class OrganizationController {
             @Min(30) @Max(365) Integer retentionDays) {
     }
 
-    record Me(String name, boolean platformAdministrator, List<MyOrganization> organizations) {
+    record Me(String name, boolean platformAdministrator, List<MyOrganization> organizations,
+            List<MyOrganization> supported) {
     }
 
+    /** @param role null for an organization that is only being supported */
     record MyOrganization(UUID id, String name, String timeZone, String status, Role role, Set<String> permissions) {
     }
 
@@ -62,12 +64,18 @@ class OrganizationController {
                 .map(m -> new MyOrganization(m.organization().id(), m.organization().name(), m.organization().timeZone(),
                         m.organization().status(), m.role(), m.role().permissions()))
                 .toList();
-        return new Me(jwt.getClaimAsString("name"), TokenClaims.isPlatformAdministrator(jwt), mine);
+        var staff = TokenClaims.isPlatformAdministrator(jwt);
+        var supported = !staff ? List.<MyOrganization>of() : service.supported().stream()
+                .filter(organization -> mine.stream().noneMatch(own -> own.id().equals(organization.id())))
+                .map(organization -> new MyOrganization(organization.id(), organization.name(), organization.timeZone(),
+                        organization.status(), null, SupportAccess.PERMISSIONS))
+                .toList();
+        return new Me(jwt.getClaimAsString("name"), staff, mine, supported);
     }
 
     @GetMapping("/platform/organizations")
     @PreAuthorize("hasRole('PLATFORM_ADMIN')")
-    List<OrganizationView> all() {
+    List<OrganizationService.PlatformView> all() {
         return service.all();
     }
 

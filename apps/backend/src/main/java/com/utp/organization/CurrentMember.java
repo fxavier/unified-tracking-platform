@@ -1,9 +1,10 @@
 package com.utp.organization;
 
+import java.util.Set;
 import java.util.UUID;
 
-/** The member making the current request. */
-public record CurrentMember(UUID userId, Role role, boolean allEntities) {
+/** The person making the current request: a member, or someone from UTP's staff while they have support access. */
+public record CurrentMember(UUID userId, Set<String> permissions, boolean allEntities) {
 
     private static final ScopedValue<CurrentMember> CURRENT = ScopedValue.newInstance();
 

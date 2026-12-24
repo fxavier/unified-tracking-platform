@@ -37,6 +37,15 @@ public class Audit {
         insert(organizationId, actorId, action, entityId, null, null, null);
     }
 
+    /** For something that goes on for a while: records it unless the same person was recorded doing it since the given time. */
+    @Transactional
+    public void recordUnlessSince(UUID organizationId, UUID actorId, String action, Instant since) {
+        if (!jdbc.sql("SELECT EXISTS (SELECT 1 FROM audit_event WHERE actor_id = ? AND action = ? AND occurred_at > ?)")
+                .params(actorId, action, Timestamp.from(since)).query(Boolean.class).single()) {
+            record(organizationId, actorId, action);
+        }
+    }
+
     /** Someone looked at, exported or erased where an entity was during a period. */
     @Transactional
     public void recordView(UUID organizationId, UUID actorId, String action, UUID entityId, Instant from, Instant to,

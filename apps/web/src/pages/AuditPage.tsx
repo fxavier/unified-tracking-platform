@@ -43,6 +43,12 @@ export const actions: Record<string, string> = {
   GEOFENCE_DELETED: 'Geocerca eliminada',
   DATA_ERASED: 'Dados de localização apagados',
   ENTITY_DELETED: 'Veículo ou ativo eliminado',
+  SUPPORT_ACCESS_GRANTED: 'Acesso de apoio concedido',
+  SUPPORT_ACCESS_ENDED: 'Acesso de apoio terminado',
+  MAP_VIEWED: 'Mapa consultado',
+  ALERTS_VIEWED: 'Alertas consultados',
+  FLEET_VIEWED: 'Frota e rastreadores consultados',
+  GEOFENCES_VIEWED: 'Geocercas e passagens consultadas',
   NOT_FOUND: 'Pedido de um registo inexistente',
 }
 

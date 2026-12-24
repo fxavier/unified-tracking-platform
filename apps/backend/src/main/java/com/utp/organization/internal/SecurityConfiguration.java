@@ -23,7 +23,7 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 class SecurityConfiguration {
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, OrganizationService organizations, Audit audit,
+    SecurityFilterChain security(HttpSecurity http, OrganizationService organizations, SupportAccess support, Audit audit,
             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors) throws Exception {
         return http
                 .authorizeHttpRequests(requests -> requests
@@ -39,7 +39,7 @@ class SecurityConfiguration {
                 // Requests carry a bearer token, never a cookie, so there is nothing for CSRF to exploit.
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .addFilterAfter(new TenantFilter(organizations, audit, errors), BearerTokenAuthenticationFilter.class)
+                .addFilterAfter(new TenantFilter(organizations, support, audit, errors), BearerTokenAuthenticationFilter.class)
                 .build();
     }
 

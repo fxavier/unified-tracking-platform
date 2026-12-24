@@ -2,6 +2,7 @@ package com.utp.organization.internal;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.HashSet;
 import java.util.UUID;
 
 import com.utp.audit.Audit;
@@ -26,11 +27,13 @@ class TenantFilter extends OncePerRequestFilter {
     static final String HEADER = "X-Organization-Id";
 
     private final OrganizationService organizations;
+    private final SupportAccess support;
     private final Audit audit;
     private final HandlerExceptionResolver errors;
 
-    TenantFilter(OrganizationService organizations, Audit audit, HandlerExceptionResolver errors) {
+    TenantFilter(OrganizationService organizations, SupportAccess support, Audit audit, HandlerExceptionResolver errors) {
         this.organizations = organizations;
+        this.support = support;
         this.audit = audit;
         this.errors = errors;
     }
@@ -50,14 +53,14 @@ class TenantFilter extends OncePerRequestFilter {
             return;
         }
         UUID organizationId;
-        OrganizationService.Membership membership;
+        CurrentMember person;
         var jwt = token.getToken();
         var userId = UUID.fromString(jwt.getSubject());
         try {
             organizationId = selectedOrganization(request, jwt, userId);
-            membership = organizations.membership(organizationId, userId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization"));
-            if (membership.organization().status().equals("SUSPENDED")) {
+            person = TokenClaims.organizations(jwt).contains(organizationId) ? member(organizationId, userId)
+                    : supporter(organizationId, userId, request);
+            if (organizations.isSuspended(organizationId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                         "This organization is suspended because of a missing payment. Contact UTP to restore access.");
             }
@@ -66,13 +69,16 @@ class TenantFilter extends OncePerRequestFilter {
             return;
         }
 
+        // The role of UTP's staff makes the audit record their name.
+        var authorities = new HashSet<>(AuthorityUtils.createAuthorityList(person.permissions()));
+        if (!TokenClaims.organizations(jwt).contains(organizationId)) {
+            authorities.addAll(token.getAuthorities());
+        }
         var context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(new JwtAuthenticationToken(jwt,
-                AuthorityUtils.createAuthorityList(membership.role().permissions())));
+        context.setAuthentication(new JwtAuthenticationToken(jwt, authorities));
         SecurityContextHolder.setContext(context);
-        var member = new CurrentMember(userId, membership.role(), membership.allEntities());
         try {
-            Tenant.runAs(organizationId, () -> member.run(() -> {
+            Tenant.runAs(organizationId, () -> person.run(() -> {
                 try {
                     chain.doFilter(request, response);
                 } catch (IOException e) {
@@ -86,6 +92,27 @@ class TenantFilter extends OncePerRequestFilter {
         } catch (WrappedServletException e) {
             throw (ServletException) e.getCause();
         }
+    }
+
+    private CurrentMember member(UUID organizationId, UUID userId) {
+        return organizations.membership(organizationId, userId)
+                .map(membership -> new CurrentMember(userId, membership.role().permissions(), membership.allEntities()))
+                .orElseThrow(TenantFilter::notAMember);
+    }
+
+    /** The only way into an organization that the token does not name (ADR-0020). */
+    private CurrentMember supporter(UUID organizationId, UUID userId, HttpServletRequest request) {
+        Tenant.runAs(organizationId, () -> {
+            if (support.until().isEmpty()) {
+                throw notAMember();
+            }
+            support.view(userId, request.getMethod(), request.getServletPath());
+        });
+        return new CurrentMember(userId, SupportAccess.PERMISSIONS, true);
+    }
+
+    private static ResponseStatusException notAMember() {
+        return new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }
 
     private UUID selectedOrganization(HttpServletRequest request, Jwt jwt, UUID userId) {
@@ -104,11 +131,11 @@ class TenantFilter extends OncePerRequestFilter {
         } catch (IllegalArgumentException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, HEADER + " is not valid");
         }
-        if (!mine.contains(requested)) {
+        if (!mine.contains(requested) && !TokenClaims.isPlatformAdministrator(jwt)) {
             // Recorded in the person's own organization, whose administrator can act on it.
             mine.stream().findFirst().ifPresent(own -> Tenant.runAs(own,
                     () -> audit.record(own, userId, "ORGANIZATION_ACCESS_REFUSED")));
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
+            throw notAMember();
         }
         return requested;
     }

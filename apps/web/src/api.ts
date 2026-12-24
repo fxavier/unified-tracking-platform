@@ -6,11 +6,12 @@ export type Organization = {
   name: string
   timeZone: string
   status: 'ACTIVE' | 'SUSPENDED'
-  role: Role
+  /** null while looking at someone else's organization with support access */
+  role: Role | null
   permissions: string[]
 }
 export type Role = 'ADMIN' | 'MANAGER' | 'OPERATOR' | 'VIEWER'
-export type Me = { name: string; platformAdministrator: boolean; organizations: Organization[] }
+export type Me = { name: string; platformAdministrator: boolean; organizations: Organization[]; supported: Organization[] }
 export type Page<T> = { items: T[]; next: string | null }
 
 export class ApiError extends Error {

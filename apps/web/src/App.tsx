@@ -71,8 +71,8 @@ function SignedIn() {
   if (me.isPending) return <Message>A carregar…</Message>
   if (me.isError) return <Message><ErrorMessage error={me.error} /></Message>
 
-  const { organizations, platformAdministrator } = me.data
-  const organization = organizations.find(({ id }) => id === selected) ?? organizations[0] ?? null
+  const { organizations, supported, platformAdministrator } = me.data
+  const organization = [...organizations, ...supported].find(({ id }) => id === selected) ?? organizations[0] ?? null
   const suspended = organization?.status === 'SUSPENDED'
   const available = pages.filter(({ permission }) => !suspended && organization?.permissions.includes(permission))
   const platform: Entry = { path: '#/platform', label: 'Plataforma', permission: '', page: <PlatformPage /> }
@@ -96,11 +96,17 @@ function SignedIn() {
               </a>
             ))}
           </nav>
-          {organizations.length > 1 && (
-            <Select label="Organização" value={organization?.id} onChange={(event) => setSelected(event.target.value)}>
+          {(organizations.length > 1 || supported.length > 0) && (
+            <Select label="Organização" value={organization?.id ?? ''} onChange={(event) => setSelected(event.target.value)}>
+              {organizations.length === 0 && <option value="">Nenhuma</option>}
               {organizations.map(({ id, name }) => (
                 <option key={id} value={id}>
                   {name}
+                </option>
+              ))}
+              {supported.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name} (apoio)
                 </option>
               ))}
             </Select>
@@ -112,6 +118,11 @@ function SignedIn() {
         </header>
         {/* The key discards every page's state when the organization changes. */}
         <main key={organization?.id} className="mx-auto max-w-6xl space-y-4 p-4">
+          {organization?.role === null && (
+            <p role="status" className="rounded border border-amber-600 bg-amber-50 p-4">
+              Está a ver {organization.name} com acesso de apoio. Só pode consultar, e tudo o que abrir fica na auditoria da organização.
+            </p>
+          )}
           {suspended && (
             <p role="alert" className="rounded border border-amber-600 bg-amber-50 p-4">
               O acesso a {organization.name} está suspenso por falta de pagamento. Contacte o UTP para o recuperar. As posições continuam a ser

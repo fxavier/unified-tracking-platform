@@ -35,6 +35,25 @@ public class SourceDirectory {
         return jdbc.sql("SELECT external_id FROM source_directory WHERE provider = ?").param(provider).query(String.class).list();
     }
 
+    /** @param lastReportedAt null when it has never reported */
+    public record LastReport(String externalId, Instant lastReportedAt) {
+    }
+
+    public List<LastReport> lastReports() {
+        return jdbc.sql("""
+                        SELECT external_id, last_received_at AS last_reported_at FROM tracking_source
+                        WHERE status = 'ACTIVE' ORDER BY external_id
+                        """)
+                .query(LastReport.class).list();
+    }
+
+    /** Whether or not what it sent could be used. */
+    @Transactional
+    public void reported(UUID sourceId, Instant at) {
+        jdbc.sql("UPDATE tracking_source SET last_received_at = greatest(last_received_at, ?) WHERE id = ?")
+                .params(Timestamp.from(at), sourceId).update();
+    }
+
     public Instant registeredAt(UUID sourceId) {
         return jdbc.sql("SELECT created_at FROM tracking_source WHERE id = ?").param(sourceId).query(Timestamp.class).single().toInstant();
     }

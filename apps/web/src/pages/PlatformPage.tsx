@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { ApiError, fromLocalInput, useApi } from '../api'
+import { ApiError, formatTime, fromLocalInput, useApi } from '../api'
 import { Button, Card, ErrorMessage, formValues, Input, Problem, Select, Table } from '../ui'
 
-type PlatformOrganization = { id: string; name: string; timeZone: string; status: 'ACTIVE' | 'SUSPENDED' }
+type PlatformOrganization = { id: string; name: string; timeZone: string; status: 'ACTIVE' | 'SUSPENDED'; memberCount: number }
 
 export function PlatformPage() {
   const api = useApi()
@@ -12,6 +12,7 @@ export function PlatformPage() {
     queryKey: ['platform', 'organizations'],
     queryFn: () => api<PlatformOrganization[]>('/platform/organizations'),
   })
+  const [chosen, setChosen] = useState<PlatformOrganization>()
   const suspend = useMutation({
     mutationFn: ({ id, status }: PlatformOrganization) =>
       api(`/platform/organizations/${id}/suspension`, { method: status === 'ACTIVE' ? 'POST' : 'DELETE' }),
@@ -25,12 +26,16 @@ export function PlatformPage() {
   return (
     <>
       <Card title="Organizações">
-        <Table headers={['Nome', 'Estado', '']}>
+        <Table headers={['Nome', 'Estado', 'Membros', '']}>
           {organizations.data?.map((organization) => (
             <tr key={organization.id}>
               <td>{organization.name}</td>
               <td>{organization.status === 'ACTIVE' ? 'Ativa' : 'Suspensa'}</td>
-              <td>
+              <td>{organization.memberCount}</td>
+              <td className="space-x-2">
+                <Button secondary onClick={() => setChosen(organization)}>
+                  Rastreadores
+                </Button>
                 <Button
                   secondary
                   disabled={suspend.isPending}
@@ -48,6 +53,7 @@ export function PlatformPage() {
         </Table>
         <ErrorMessage error={organizations.error ?? suspend.error} />
       </Card>
+      {chosen && <Trackers key={chosen.id} organization={chosen} />}
       <PrivacyRequest suspended={organizations.data?.filter(({ status }) => status === 'SUSPENDED') ?? []} />
       <Card title="Nova organização">
         <form
@@ -70,6 +76,27 @@ export function PlatformPage() {
         </form>
       </Card>
     </>
+  )
+}
+
+function Trackers({ organization: { id, name, timeZone } }: { organization: PlatformOrganization }) {
+  const api = useApi()
+  const trackers = useQuery({
+    queryKey: ['platform', 'trackers', id],
+    queryFn: () => api<{ externalId: string; lastReportedAt: string | null }[]>(`/platform/organizations/${id}/trackers`),
+  })
+  return (
+    <Card title={`Rastreadores de ${name}`}>
+      <Table headers={['Identificador', 'Última comunicação']}>
+        {trackers.data?.map(({ externalId, lastReportedAt }) => (
+          <tr key={externalId}>
+            <td>{externalId}</td>
+            <td>{lastReportedAt ? formatTime(lastReportedAt, timeZone) : 'Nunca comunicou'}</td>
+          </tr>
+        ))}
+      </Table>
+      <ErrorMessage error={trackers.error} />
+    </Card>
   )
 }
 

@@ -44,7 +44,7 @@ class SourceService {
     @Transactional(readOnly = true)
     public List<SourceView> all() {
         var visible = access.visible();
-        var canManage = CurrentMember.get().role().permissions().contains("fleet:manage");
+        var canManage = CurrentMember.get().permissions().contains("fleet:manage");
         return assignments.sources(clock.instant()).stream()
                 .filter(source -> source.entityId() == null ? canManage : visible.contains(source.entityId())).toList();
     }

@@ -83,10 +83,15 @@ public class PositionIngestion {
         var suspensions = organizations.suspensions();
         // Sorted by entity, so that two transactions always take the locks below in the same order.
         var byEntity = new TreeMap<UUID, List<IncomingPosition>>();
+        var reported = false;
         for (var position : batch) {
             // Before anything is stored, the quarantine included.
             if (erased.test(position.recordedAt()) || suspensions.discard(position.recordedAt(), now)) {
                 continue;
+            }
+            if (!reported) {
+                reported = true;
+                sources.reported(sourceId, now);
             }
             var problem = problemWith(position, now);
             var entity = problem == null ? sources.entityAt(sourceId, position.recordedAt()) : Optional.<UUID>empty();
