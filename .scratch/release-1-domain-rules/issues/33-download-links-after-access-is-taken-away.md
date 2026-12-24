@@ -41,3 +41,5 @@ Limits: a file that was already downloaded stays with whoever has it. An account
 The emails of a privacy export go out one by one while the entity is locked, so a slow mail server holds up that entity's new positions for as long as all of them take. A link that arrives before the last email is sent works only once all are. One address that is always refused blocks the export for all administrators, as before.
 
 2026-12-24: After review, a link whose organization is not a valid identifier gives the same page as any other that opens nothing, instead of an error that quotes it. Added to `theAnswerIsTheSameWhetherTheExportExistsOrNot`.
+
+2026-12-24: The orchestrator tried it in a browser, together with ticket 32: an export was made and downloaded, the page stayed open, and a link whose maker no longer has access opened the refusal page, also at 390 px.
