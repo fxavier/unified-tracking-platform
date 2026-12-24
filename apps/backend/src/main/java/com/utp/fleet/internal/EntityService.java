@@ -7,9 +7,11 @@ import java.util.UUID;
 import com.utp.audit.Audit;
 import com.utp.fleet.EntityAccess;
 import com.utp.fleet.EntityInUse;
+import com.utp.fleet.EntityUnarchived;
 import com.utp.organization.CurrentMember;
 import com.utp.organization.NotFoundException;
 import com.utp.organization.Tenant;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -26,10 +28,12 @@ class EntityService {
     private final JdbcClient jdbc;
     private final List<EntityInUse> inUse;
     private final Audit audit;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     EntityService(TrackedEntityRepository entities, AssignmentRepository assignments, EntityAccess access,
-            JdbcClient jdbc, List<EntityInUse> inUse, Audit audit, Clock clock) {
+            JdbcClient jdbc, List<EntityInUse> inUse, Audit audit, ApplicationEventPublisher events, Clock clock) {
+        this.events = events;
         this.inUse = inUse;
         this.access = access;
         this.jdbc = jdbc;
@@ -74,16 +78,31 @@ class EntityService {
     }
 
     public EntityView archive(UUID id) {
-        var entity = find(id);
+        var entity = lock(id);
         entity.archive();
         assignments.endCurrentOfEntity(id, clock.instant());
         record("ENTITY_ARCHIVED", id);
         return entity.toView();
     }
 
+    /** Does nothing to an entity in use, so that asking twice does not take off a tracker assigned in between. */
+    public EntityView unarchive(UUID id) {
+        var entity = lock(id);
+        if (entity.isActive()) {
+            return entity.toView();
+        }
+        entity.unarchive();
+        // A tracker assigned at the very moment of archiving may still be on it.
+        assignments.endCurrentOfEntity(id, clock.instant());
+        events.publishEvent(new EntityUnarchived(id));
+        record("ENTITY_UNARCHIVED", id);
+        return entity.toView();
+    }
+
     /** Removes the entity itself. Its positions have to be erased first, so that nothing personal goes by accident or stays behind. */
     public void delete(UUID id) {
-        var entity = find(id);
+        // Before the locks that hasData takes, in the same order as unarchive.
+        var entity = lock(id);
         if (inUse.stream().anyMatch(holder -> holder.hasData(id))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Erase the positions of this entity first");
         }
@@ -95,6 +114,12 @@ class EntityService {
     TrackedEntity find(UUID id) {
         access.requireVisible(id);
         return entities.findById(id).orElseThrow(() -> new NotFoundException(id));
+    }
+
+    /** Must be the first to load the entity in the transaction, so that it is read as it is after the wait. */
+    private TrackedEntity lock(UUID id) {
+        access.requireVisible(id);
+        return entities.findWithLockById(id).orElseThrow(() -> new NotFoundException(id));
     }
 
     private void record(String action, UUID id) {

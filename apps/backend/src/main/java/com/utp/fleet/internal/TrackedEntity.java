@@ -65,6 +65,10 @@ class TrackedEntity {
         status = Status.ARCHIVED;
     }
 
+    void unarchive() {
+        status = Status.ACTIVE;
+    }
+
     UUID getId() {
         return id;
     }

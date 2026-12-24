@@ -43,6 +43,10 @@ class MemberTests extends HttpTest {
             patch(reader, "/organization", Map.of("name", "Mine")).expectStatus().isForbidden();
         }
         post(operator, "/entities", truck).expectStatus().isForbidden();
+        var generator = asset(manager, "Gerador");
+        post(manager, "/entities/" + generator + "/archive", null).expectStatus().isOk();
+        post(operator, "/entities/" + generator + "/unarchive", null).expectStatus().isForbidden();
+        post(manager, "/entities/" + generator + "/unarchive", null).expectStatus().isOk();
         post(viewer, "/sources", Map.of("externalId", imei())).expectStatus().isForbidden();
         post(manager, "/entities", truck).expectStatus().isCreated();
         get(manager, "/organization").expectStatus().isOk();
@@ -212,6 +216,7 @@ class MemberTests extends HttpTest {
         send(manager, HttpMethod.PUT, "/entities/" + hidden, Map.of("name", "x", "vehicle", Map.of("plate", "x")))
                 .expectStatus().isNotFound();
         post(manager, "/entities/" + hidden + "/archive", null).expectStatus().isNotFound();
+        post(manager, "/entities/" + hidden + "/unarchive", null).expectStatus().isNotFound();
         post(manager, "/sources/" + tracker + "/revoke", null).expectStatus().isNotFound();
         assign(manager, tracker(admin), hidden, null).expectStatus().isNotFound();
 

@@ -154,6 +154,53 @@ class ConditionAlertTests extends HttpTest {
     }
 
     @Test
+    void bringingAnEntityBackEndsWhatItsPreviousTrackerLeftOpenAndRaisesNothing() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        details(admin, truck, Map.of("speedLimitKmh", 100)).expectStatus().isOk();
+        batteries(admin, truck, 0, 5);
+        // One position over the limit, which needs a second to be believed.
+        assertThat(speeds(admin, truck, 1, 130)).containsExactly("LOW_BATTERY " + minute(0) + " null");
+        archive(admin, truck, "archive");
+        silence(Duration.ofDays(30));
+
+        archive(admin, truck, "unarchive");
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNotNull());
+        silence(Duration.ofDays(2));
+        assertThat(alerts(admin)).as("silent, but without a tracker").hasSize(1);
+
+        var next = new Tracked(truck.entityId(), tracker(admin), null);
+        assign(admin, next.sourceId(), truck.entityId(), null).expectStatus().isCreated();
+        silence(Duration.ofMinutes(1));
+        assertThat(alerts(admin)).as("its new tracker has only just been put on").hasSize(1);
+        String imei = read(get(admin, "/sources"), "$[?(@.id == '" + next.sourceId() + "')].externalId").toString().replaceAll("[^0-9]", "");
+        for (var speed : List.of(130, 90)) {
+            report(imei, now(), -25.9, 32.6, Map.of("speed", speed / 1.852, "attributes", Map.of())).expectStatus().isNoContent();
+            clock.advance(Duration.ofMinutes(1));
+        }
+        assertThat(alerts(admin)).as("once over the limit since it came back").hasSize(1);
+    }
+
+    /** The job, which ends the silence of an entity without a tracker, does not run in between. */
+    @Test
+    void anOfflineAlertHasEndedWhenTheEntityIsBackBeforeTheNextCheck() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        report(truck, now(), Map.of("ignition", true));
+        silence(Duration.ofHours(3));
+        assertThat(alerts(admin)).singleElement().satisfies(alert ->
+                assertThat(alert).containsEntry("type", "OFFLINE").containsEntry("endedAt", null));
+
+        archive(admin, truck, "archive");
+        archive(admin, truck, "unarchive");
+        assertThat(alerts(admin)).singleElement().satisfies(alert -> assertThat(alert.get("endedAt")).isNotNull());
+    }
+
+    private void archive(Session admin, Tracked truck, String action) {
+        post(admin, "/entities/" + truck.entityId() + "/" + action, null).expectStatus().isOk();
+    }
+
+    @Test
     void latePositionsNeitherRaiseNorEndAnAlert() {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);
