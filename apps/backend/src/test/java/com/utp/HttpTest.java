@@ -181,6 +181,7 @@ abstract class HttpTest {
     RestTestClient.ResponseSpec report(String imei, Instant at, double latitude, double longitude, Map<String, Object> overrides) {
         var position = new HashMap<String, Object>(Map.of("id", 0, "fixTime", at.toString(), "valid", true,
                 "latitude", latitude, "longitude", longitude, "altitude", 10.0, "speed", 20.0, "course", 90.0, "accuracy", 8.0));
+        position.put("serverTime", clock.instant().toString());
         position.put("attributes", Map.of("ignition", true, "batteryLevel", 77.0));
         position.putAll(overrides);
         return http.post().uri("/internal/ingest/traccar").header("X-Traccar-Secret", TRACCAR_SECRET)

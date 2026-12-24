@@ -59,11 +59,21 @@ class ConditionMonitor implements PositionBatchProcessor {
         this.clock = clock;
     }
 
-    /** The entity has been heard from, even if only with a late position. */
-    void heard(UUID entityId, Instant now) {
-        jdbc.sql("UPDATE latest_position SET last_received_at = ? WHERE entity_id = ?")
-                .params(Timestamp.from(now), entityId).update();
-        end(entityId, Type.OFFLINE, now);
+    /** The entity's tracker reported, whether or not it knew where it was. */
+    void heard(UUID entityId, Instant at, Instant now) {
+        // UTP may learn only now of a report from before the entity went offline. That ends the condition only if the
+        // silence since then is still shorter than the one that started it.
+        var isBack = jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM entity_condition c LEFT JOIN latest_position l USING (entity_id)
+                            WHERE entity_id = :entity AND c.type = 'OFFLINE' AND (c.started_at <= :at
+                                OR CAST(:at AS timestamptz) + (c.started_at - l.last_received_at) > :now))
+                        """)
+                .param("entity", entityId).param("at", Timestamp.from(at)).param("now", Timestamp.from(now)).query(Boolean.class).single();
+        jdbc.sql("UPDATE latest_position SET last_received_at = :at WHERE entity_id = :entity AND last_received_at < :at")
+                .param("at", Timestamp.from(at)).param("entity", entityId).update();
+        if (isBack) {
+            end(entityId, Type.OFFLINE, at);
+        }
     }
 
     /** Receives no late positions, so these neither start nor end a condition. */

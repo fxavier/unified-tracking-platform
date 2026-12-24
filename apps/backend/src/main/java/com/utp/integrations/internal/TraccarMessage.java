@@ -19,13 +19,15 @@ record TraccarMessage(Position position, Device device) {
 
     /**
      * @param id Traccar's own, 0 in what it forwards
-     * @param serverTime when Traccar received it; absent from what it forwards
+     * @param serverTime when Traccar received it, the same however often it tries to forward it
      */
     record Position(long id, OffsetDateTime fixTime, OffsetDateTime serverTime, boolean valid, double latitude, double longitude, double altitude,
             double speed, double course, double accuracy, Map<String, Object> attributes) {
 
         IncomingPosition toIncoming(String uniqueId) {
-            return new IncomingPosition("traccar", uniqueId, eventId(), fixTime.toInstant(), valid, latitude, longitude,
+            return new IncomingPosition("traccar", uniqueId, eventId(), fixTime.toInstant(),
+                    // Without it, nothing is known about when the tracker reported except that it was after this.
+                    (serverTime == null ? fixTime : serverTime).toInstant(), valid, latitude, longitude,
                     // Traccar sends 0 when the tracker does not report its accuracy.
                     accuracy == 0 ? null : (float) accuracy,
                     (float) (speed * KMH_PER_KNOT), (float) (course % 360), (float) altitude,

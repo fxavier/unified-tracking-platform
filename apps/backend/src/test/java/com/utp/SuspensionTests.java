@@ -81,6 +81,32 @@ class SuspensionTests extends HttpTest {
     }
 
     @Test
+    void whatIsReportedWhileRecordingIsStoppedDoesNotCountAsAReport() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var place = now();
+        report(truck, place, -25.9, 32.6);
+        var before = lastReportedAt(admin);
+        suspend(admin);
+        clock.advance(Duration.ofDays(31));
+        var stopped = now();
+        report(truck, place, -25.9, 32.6);
+        reactivate(admin);
+        // Traccar tries again.
+        report(truck.imei(), place, -25.9, 32.6, Map.of("serverTime", stopped.toString())).expectStatus().isNoContent();
+        assertThat(lastReportedAt(admin)).isEqualTo(before);
+
+        clock.advance(Duration.ofMinutes(1));
+        report(truck, place, -25.9, 32.6);
+        assertThat(lastReportedAt(admin)).isNotEqualTo(before);
+    }
+
+    private String lastReportedAt(Session session) {
+        return read(asPlatformAdministrator(HttpMethod.GET, "/platform/organizations/" + session.organizationId() + "/trackers", null),
+                "$[0].lastReportedAt");
+    }
+
+    @Test
     void nothingThatHappensDuringASuspensionRaisesAnAlertThenOrLater() {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);
