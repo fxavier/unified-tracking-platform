@@ -4,17 +4,20 @@ import { useAuth } from 'react-oidc-context'
 import { type Me, OrganizationContext, useApi } from './api'
 import { AuditPage } from './pages/AuditPage'
 import { FleetPage } from './pages/FleetPage'
+import { HistoryPage } from './pages/HistoryPage'
 import { MapPage } from './pages/MapPage'
 import { MembersPage } from './pages/MembersPage'
 import { OrganizationPage } from './pages/OrganizationPage'
 import { PlatformPage } from './pages/PlatformPage'
 import { TrackersPage } from './pages/TrackersPage'
+import { PurposeContext } from './purpose'
 import { Button, ErrorMessage, Select } from './ui'
 
 type Entry = { path: string; label: string; permission: string; page: ReactNode }
 
 const pages: Entry[] = [
   { path: '#/map', label: 'Mapa', permission: 'tracking:read', page: <MapPage /> },
+  { path: '#/history', label: 'Histórico', permission: 'tracking:read_history', page: <HistoryPage /> },
   { path: '#/fleet', label: 'Frota', permission: 'fleet:read', page: <FleetPage /> },
   { path: '#/trackers', label: 'Rastreadores', permission: 'fleet:read', page: <TrackersPage /> },
   { path: '#/members', label: 'Membros', permission: 'members:manage', page: <MembersPage /> },
@@ -56,6 +59,7 @@ function SignedIn() {
   const api = useApi()
   const hash = useHash()
   const [selected, setSelected] = useState<string>()
+  const purpose = useState('')
   const me = useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/me') })
 
   if (me.isPending) return <Message>A carregar…</Message>
@@ -101,7 +105,7 @@ function SignedIn() {
         </header>
         {/* The key discards every page's state when the organization changes. */}
         <main key={organization?.id} className="mx-auto max-w-6xl space-y-4 p-4">
-          {current?.page ?? <p>Não pertence a nenhuma organização. Contacte o administrador.</p>}
+          <PurposeContext value={purpose}>{current?.page ?? <p>Não pertence a nenhuma organização. Contacte o administrador.</p>}</PurposeContext>
         </main>
       </div>
     </OrganizationContext>

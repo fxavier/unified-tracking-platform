@@ -1,8 +1,20 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { formatTime, type Page, useApi, useOrganization } from '../api'
+import { purposes } from '../purpose'
 import { Button, Card, ErrorMessage, Table } from '../ui'
+import { useEntities } from './FleetPage'
+import { useMembers } from './MembersPage'
 
-type AuditEvent = { id: string; actorId: string | null; action: string; entityId: string | null; occurredAt: string }
+type AuditEvent = {
+  id: string
+  actorId: string | null
+  action: string
+  entityId: string | null
+  from: string | null
+  to: string | null
+  purpose: string | null
+  occurredAt: string
+}
 
 export const actions: Record<string, string> = {
   ORGANIZATION_CREATED: 'Organização criada',
@@ -19,12 +31,18 @@ export const actions: Record<string, string> = {
   MEMBER_CHANGED: 'Membro alterado',
   MEMBER_REMOVED: 'Membro removido',
   MEMBER_ACCESS_CHANGED: 'Acesso de um membro alterado',
+  HISTORY_VIEWED: 'Histórico consultado',
   NOT_FOUND: 'Pedido de um registo inexistente',
 }
 
 export function AuditPage() {
   const api = useApi()
   const { id, timeZone } = useOrganization()
+  // Someone who left, or something deleted, has no name any more and shows as its identifier.
+  const names = new Map([
+    ...(useMembers().data ?? []).map(({ userId, name }) => [userId, name] as const),
+    ...(useEntities().data ?? []).map(({ id, name }) => [id, name] as const),
+  ])
   const events = useInfiniteQuery({
     queryKey: [id, 'audit'],
     queryFn: ({ pageParam }) => api<Page<AuditEvent>>(`/audit-events${pageParam ? `?cursor=${pageParam}` : ''}`),
@@ -33,14 +51,16 @@ export function AuditPage() {
   })
   return (
     <Card title="Auditoria">
-      <Table headers={['Data', 'Ação', 'Pessoa', 'Registo']}>
+      <Table headers={['Data', 'Ação', 'Pessoa', 'Registo', 'Período', 'Finalidade']}>
         {events.data?.pages.flatMap(({ items }) =>
           items.map((event) => (
             <tr key={event.id}>
               <td>{formatTime(event.occurredAt, timeZone)}</td>
               <td>{actions[event.action] ?? event.action}</td>
-              <td>{event.actorId}</td>
-              <td>{event.entityId}</td>
+              <td>{event.actorId && (names.get(event.actorId) ?? event.actorId)}</td>
+              <td>{event.entityId && (names.get(event.entityId) ?? event.entityId)}</td>
+              <td>{event.from && event.to && `${formatTime(event.from, timeZone)} a ${formatTime(event.to, timeZone)}`}</td>
+              <td>{event.purpose && purposes[event.purpose]}</td>
             </tr>
           )),
         )}

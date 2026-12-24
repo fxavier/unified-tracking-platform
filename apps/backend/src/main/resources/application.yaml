@@ -34,6 +34,11 @@ spring:
     user: utp_owner
     password: ${UTP_DB_OWNER_PASSWORD}
 
+server:
+  compression:
+    enabled: true
+    mime-types: application/json,text/csv
+
 management:
   endpoints:
     web:

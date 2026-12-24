@@ -169,6 +169,11 @@ abstract class HttpTest {
         report(tracked.imei(), at, latitude, longitude, Map.of()).expectStatus().isNoContent();
     }
 
+    RestTestClient.ResponseSpec history(Session session, String entityId, Instant from, Instant to, String purpose) {
+        return get(session, "/tracking/entities/" + entityId + "/history?from=" + from + "&to=" + to
+                + (purpose == null ? "" : "&purpose=" + purpose));
+    }
+
     static final UUID PLATFORM_ADMINISTRATOR = UUID.randomUUID();
 
     RestTestClient.ResponseSpec get(Session session, String path) {

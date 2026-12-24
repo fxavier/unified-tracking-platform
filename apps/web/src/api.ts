@@ -58,3 +58,15 @@ export function useApi(): Api {
 export function formatTime(instant: string, timeZone: string) {
   return new Intl.DateTimeFormat('pt', { dateStyle: 'short', timeStyle: 'medium', timeZone }).format(new Date(instant))
 }
+
+// Date fields hold the organization's own time, whatever the browser's time zone is.
+export function toLocalInput(instant: string | number, timeZone: string) {
+  return new Date(instant).toLocaleString('sv-SE', { timeZone }).replace(' ', 'T').slice(0, 16)
+}
+
+// ponytail: off by an hour for a few hours around a change to or from summer time, which Mozambique does not have.
+export function fromLocalInput(local: string, timeZone: string) {
+  const asUtc = Date.parse(`${local}Z`)
+  const offset = Date.parse(`${toLocalInput(asUtc, timeZone)}Z`) - asUtc
+  return new Date(asUtc - offset).toISOString()
+}

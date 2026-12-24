@@ -1,17 +1,24 @@
 package com.utp.tracking.internal;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.utp.audit.Purpose;
 import com.utp.fleet.EntityAccess;
 import com.utp.organization.CurrentMember;
+import com.utp.tracking.HistoryRequests;
+import com.utp.tracking.Position;
+import com.utp.tracking.PositionHistory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -29,11 +36,17 @@ class TrackingController {
     record QuarantineSummary(UUID sourceId, String reason, long count, Instant lastReceivedAt) {
     }
 
+    private static final Duration LONGEST_HISTORY = Duration.ofDays(7);
+
+    private final HistoryRequests requests;
+    private final PositionHistory history;
     private final JdbcClient jdbc;
     private final EntityAccess access;
     private final Clock clock;
 
-    TrackingController(JdbcClient jdbc, EntityAccess access, Clock clock) {
+    TrackingController(HistoryRequests requests, PositionHistory history, JdbcClient jdbc, EntityAccess access, Clock clock) {
+        this.requests = requests;
+        this.history = history;
         this.jdbc = jdbc;
         this.access = access;
         this.clock = clock;
@@ -51,6 +64,14 @@ class TrackingController {
                         FROM latest_position WHERE entity_id = ANY(?)
                         """)
                 .param(access.visible().toArray(UUID[]::new)).query(LatestPosition.class).list());
+    }
+
+    @GetMapping("/entities/{id}/history")
+    @PreAuthorize("hasAuthority('tracking:read_history')")
+    List<Position> history(@PathVariable UUID id, @RequestParam Instant from, @RequestParam Instant to,
+            @RequestParam Purpose purpose) {
+        requests.authorize("HISTORY_VIEWED", id, from, to, purpose, LONGEST_HISTORY);
+        return history.between(id, from, to);
     }
 
     @GetMapping("/quarantine")

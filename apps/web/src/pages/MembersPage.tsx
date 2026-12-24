@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { type Role, useApi, useOrganization } from '../api'
+import { fromLocalInput, type Role, toLocalInput, useApi, useOrganization } from '../api'
 import { Button, Card, Checkbox, ErrorMessage, formValues, Input, Select, Table } from '../ui'
 import { useEntities } from './FleetPage'
 
-type Member = { userId: string; name: string; email: string; role: Role; allEntities: boolean }
+export type Member = { userId: string; name: string; email: string; role: Role; allEntities: boolean }
 type Access = { entityId: string; expiresAt: string | null }
 
 const roles: Record<Role, string> = {
@@ -19,12 +19,18 @@ const roleOptions = Object.entries(roles).map(([value, label]) => (
   </option>
 ))
 
+export function useMembers() {
+  const api = useApi()
+  const { id } = useOrganization()
+  return useQuery({ queryKey: [id, 'members'], queryFn: () => api<Member[]>('/members') })
+}
+
 export function MembersPage() {
   const api = useApi()
   const queries = useQueryClient()
   const { id } = useOrganization()
   const [editing, setEditing] = useState<Member>()
-  const members = useQuery({ queryKey: [id, 'members'], queryFn: () => api<Member[]>('/members') })
+  const members = useMembers()
   const refresh = () => queries.invalidateQueries({ queryKey: [id] })
   const add = useMutation({
     mutationFn: (values: Record<string, string>) =>
@@ -93,7 +99,7 @@ export function MembersPage() {
 function EditMember({ member, close }: { member: Member; close: () => void }) {
   const api = useApi()
   const queries = useQueryClient()
-  const { id } = useOrganization()
+  const { id, timeZone } = useOrganization()
   const [allEntities, setAllEntities] = useState(member.allEntities)
   const entities = useEntities()
   const access = useQuery({
@@ -107,7 +113,7 @@ function EditMember({ member, close }: { member: Member; close: () => void }) {
       if (!allEntities) {
         const body = data.getAll('entity').map((entityId) => {
           const until = data.get(`until-${entityId}`)
-          return { entityId, expiresAt: until ? new Date(`${until}`).toISOString() : null }
+          return { entityId, expiresAt: until ? fromLocalInput(String(until), timeZone) : null }
         })
         await api(`/members/${member.userId}/entity-access`, { method: 'PUT', body })
       }
@@ -144,7 +150,7 @@ function EditMember({ member, close }: { member: Member; close: () => void }) {
                     type="datetime-local"
                     aria-label={`Fim do acesso a ${entity.name}`}
                     name={`until-${entity.id}`}
-                    defaultValue={current?.expiresAt ? toLocalInput(current.expiresAt) : ''}
+                    defaultValue={current?.expiresAt ? toLocalInput(current.expiresAt, timeZone) : ''}
                     className="rounded border border-slate-400 px-2 py-1 text-sm"
                   />
                 </div>
@@ -164,10 +170,4 @@ function EditMember({ member, close }: { member: Member; close: () => void }) {
       </form>
     </Card>
   )
-}
-
-/** A datetime-local field uses the browser's own time zone. */
-export function toLocalInput(instant: string) {
-  const date = new Date(instant)
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
