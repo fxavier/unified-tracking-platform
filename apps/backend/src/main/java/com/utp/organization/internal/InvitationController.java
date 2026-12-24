@@ -9,6 +9,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -19,6 +20,10 @@ import org.springframework.web.bind.annotation.RestController;
 @ResponseStatus(HttpStatus.NO_CONTENT)
 class InvitationController {
 
+    /** @param key from the link in the email; without one, the person was asked and agreed */
+    record Answer(String key) {
+    }
+
     private final Invitations invitations;
 
     InvitationController(Invitations invitations) {
@@ -27,8 +32,8 @@ class InvitationController {
 
     @PostMapping
     @PreAuthorize("isAuthenticated()")
-    void accept(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID organizationId) {
-        invitations.accept(organizationId, UUID.fromString(jwt.getSubject()));
+    void accept(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID organizationId, @RequestBody(required = false) Answer answer) {
+        invitations.accept(organizationId, UUID.fromString(jwt.getSubject()), answer == null ? null : answer.key());
     }
 
     @DeleteMapping

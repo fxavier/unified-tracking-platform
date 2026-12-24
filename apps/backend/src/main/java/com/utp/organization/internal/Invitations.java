@@ -1,6 +1,5 @@
 package com.utp.organization.internal;
 
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneId;
@@ -34,12 +33,16 @@ class Invitations {
 
     static final Duration VALID_FOR = Duration.ofDays(7);
 
-    /** Who is asked, and what they will be. */
-    record Invitation(UUID personId, boolean newAccount, String email, String name, Role role, boolean allEntities) {
+    /**
+     * Who is asked, and what they will be.
+     *
+     * @param key accepts without a question; null if the person has to be asked
+     */
+    record Invitation(UUID personId, String key, String email, String name, Role role, boolean allEntities) {
     }
 
     /** What the invited person sees. */
-    record View(UUID organizationId, String organizationName, Role role, boolean newAccount) {
+    record View(UUID organizationId, String organizationName, Role role) {
     }
 
     private final MemberRepository members;
@@ -71,16 +74,22 @@ class Invitations {
     /** Sends the email. It comes before {@link #save}, so that an invitation nobody was told about is never stored. */
     Invitation send(String organizationName, String email, String firstName, String lastName, Role role, boolean allEntities) {
         var account = identities.account(email, firstName, lastName);
-        transaction.executeWithoutResult(status -> requireNoMember(account.id()));
+        boolean answersByLink = transaction.execute(status -> {
+            requireNoMember(account.id());
+            // The email that sets a password asks nothing, so it answers only for the invitation that made the account.
+            return account.withoutPassword() && (account.created()
+                    || members.findByInvitedPersonId(account.id()).map(Member::getInvitationKey).isPresent());
+        });
         if (account.created()) {
             identities.addToOrganization(Tenant.id(), account.id());
             if (role == Role.ADMIN) {
                 identities.requireSecondFactor(account.id());
             }
         }
+        var key = answersByLink ? UUID.randomUUID().toString() : null;
         var link = publicUrl + "?invitation=" + Tenant.id();
         if (account.withoutPassword()) {
-            identities.sendPasswordLink(account.id(), link);
+            identities.sendPasswordLink(account.id(), key == null ? link : link + "&key=" + key);
         } else {
             try {
                 mail.send(message(organizationName, email, link));
@@ -89,7 +98,7 @@ class Invitations {
                 throw new IllegalStateException("The invitation was not sent: " + e.getClass().getSimpleName());
             }
         }
-        return new Invitation(account.id(), account.created(), email, firstName + " " + lastName, role,
+        return new Invitation(account.id(), key, email, firstName + " " + lastName, role,
                 allEntities || role == Role.ADMIN);
     }
 
@@ -111,13 +120,13 @@ class Invitations {
 
     Optional<View> find(UUID organizationId, UUID personId) {
         return Tenant.callAs(organizationId, () -> transaction.execute(status -> open(personId).map(member ->
-                new View(organizationId, organizations.findById(organizationId).orElseThrow().toView().name(), member.getRole(),
-                        member.isNewAccount()))));
+                new View(organizationId, organizations.findById(organizationId).orElseThrow().toView().name(), member.getRole()))));
     }
 
-    void accept(UUID organizationId, UUID personId) {
+    /** @param key from the link that the person opened, or null when they were asked and agreed */
+    void accept(UUID organizationId, UUID personId, String key) {
         Tenant.runAs(organizationId, () -> {
-            var role = transaction.execute(status -> open(personId).map(Member::getRole)).orElse(null);
+            var role = transaction.execute(status -> answered(personId, key).map(Member::getRole)).orElse(null);
             // Before they become a member, so that a failure leaves an invitation that can be accepted again.
             if (role != null) {
                 identities.addToOrganization(organizationId, personId);
@@ -127,7 +136,7 @@ class Invitations {
             }
             var member = transaction.execute(status -> {
                 lockOrganization();
-                var invited = open(personId);
+                var invited = answered(personId, key);
                 if (invited.isEmpty()) {
                     return members.existsById(new Member.Key(organizationId, personId));
                 }
@@ -136,7 +145,7 @@ class Invitations {
                 }
                 jdbc.sql("""
                                 UPDATE member SET user_id = invited_person_id, invited_person_id = NULL, invited_email = NULL,
-                                    invited_name = NULL, invited_until = NULL, new_account = false
+                                    invited_name = NULL, invited_until = NULL, invitation_key = NULL
                                 WHERE invited_person_id = ?
                                 """).param(personId).update();
                 audit.record(organizationId, personId, "INVITATION_ACCEPTED");
@@ -169,6 +178,14 @@ class Invitations {
                 identities.removeFromOrganization(organizationId, personId);
             }
         });
+    }
+
+    private Optional<Member> answered(UUID personId, String key) {
+        var invited = open(personId);
+        if (key != null && invited.isPresent() && !key.equals(invited.get().getInvitationKey())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The person has to be asked");
+        }
+        return invited;
     }
 
     private Optional<Member> open(UUID personId) {

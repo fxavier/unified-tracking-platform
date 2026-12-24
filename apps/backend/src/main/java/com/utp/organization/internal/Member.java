@@ -34,7 +34,7 @@ class Member {
     private String invitedEmail;
     private String invitedName;
     private Instant invitedUntil;
-    private boolean newAccount;
+    private String invitationKey;
 
     protected Member() {
     }
@@ -60,7 +60,7 @@ class Member {
         invitedEmail = invitation.email();
         invitedName = invitation.name();
         invitedUntil = until;
-        newAccount |= invitation.newAccount();
+        invitationKey = invitation.key();
     }
 
     void setAlertEmails(boolean wanted) {
@@ -104,7 +104,8 @@ class Member {
         return invitedUntil;
     }
 
-    boolean isNewAccount() {
-        return newAccount;
+    /** Must not reach anyone but the invited person, and them only by email. */
+    String getInvitationKey() {
+        return invitationKey;
     }
 }

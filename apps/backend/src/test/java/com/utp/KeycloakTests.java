@@ -97,7 +97,8 @@ class KeycloakTests extends HttpTest {
     void sendsALinkInPortugueseThatSetsAPasswordAndEndsInTheWebApp() {
         var ana = keycloak.account("link@example.com", "Ana", "Macuácua").id();
 
-        keycloak.sendPasswordLink(ana, "http://localhost:8080/?invitation=" + ana);
+        var address = "http://localhost:8080/?invitation=" + UUID.randomUUID() + "&key=" + UUID.randomUUID();
+        keycloak.sendPasswordLink(ana, address);
 
         var mailbox = RestClient.create("http://localhost:" + MAIL.getMappedPort(8025));
         String id = JsonPath.read(mailbox.get().uri("/api/v1/search?query={query}", "to:link@example.com").retrieve().body(String.class),
@@ -107,7 +108,29 @@ class KeycloakTests extends HttpTest {
         // The token in the link holds, among other things, where it ends.
         var token = text.replaceFirst("(?s).*key=[^.]+\\.([^.]+)\\..*", "$1");
         assertThat(new String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8))
-                .contains("http://localhost:8080/?invitation=" + ana);
+                .contains(address);
+    }
+
+    /** Otherwise someone could take the address of another person, and with it their invitations. */
+    @Test
+    void peopleCannotChangeTheirOwnEmail() {
+        var ana = keycloak.account("own@example.com", "Ana", "Macuácua").id();
+        usePassword(ana);
+        var http = RestClient.create("http://localhost:" + KEYCLOAK.getMappedPort(8080) + "/realms/utp");
+        var json = new ParameterizedTypeReference<Map<String, Object>>() { };
+        var token = (String) http.post().uri("/protocol/openid-connect/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body("grant_type=password&client_id=admin-cli&scope=openid&username=own@example.com&password=secret").retrieve().body(json)
+                .get("access_token");
+        var account = http.get().uri("/account/").accept(MediaType.APPLICATION_JSON).headers(headers -> headers.setBearerAuth(token))
+                .retrieve().body(json);
+        account.remove("userProfileMetadata");
+        account.putAll(Map.of("email", "taken@example.com", "username", "taken@example.com", "firstName", "Changed"));
+        http.post().uri("/account/").contentType(MediaType.APPLICATION_JSON).headers(headers -> headers.setBearerAuth(token))
+                .body(account).retrieve().toBodilessEntity();
+
+        // The name shows that the request itself worked.
+        assertThat(admin().get().uri("/users/{id}", ana).retrieve().body(json)).containsEntry("firstName", "Changed")
+                .containsEntry("email", "own@example.com").containsEntry("username", "own@example.com");
     }
 
     /** UTP refuses these itself. If only Keycloak did, a refusal would tell that the address has no account yet. */

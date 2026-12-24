@@ -130,7 +130,7 @@ class InvitationTests extends HttpTest {
 
         assertThat(invitations(rui.elsewhere(), admin)).singleElement().satisfies(invitation -> assertThat(invitation)
                 .containsEntry("organizationId", admin.organizationId().toString()).containsEntry("organizationName", organization)
-                .containsEntry("role", "VIEWER").containsEntry("newAccount", false));
+                .containsEntry("role", "VIEWER"));
         // Nobody else sees or accepts it, with the same link.
         var stranger = newOrganization();
         assertThat(invitations(stranger, admin)).isEmpty();
@@ -147,14 +147,18 @@ class InvitationTests extends HttpTest {
         invite(admin, email, "ADMIN").expectStatus().isCreated();
 
         var lia = signIn(email, admin.organizationId());
-        assertThat(identities.passwordLinks).containsEntry(lia.userId(), "http://localhost:8080/?invitation=" + admin.organizationId());
+        assertThat(identities.passwordLinks).hasEntrySatisfying(lia.userId(), link -> assertThat(link)
+                .startsWith("http://localhost:8080/?invitation=" + admin.organizationId() + "&key="));
         assertThat(mailbox.to(email)).isEmpty();
         assertThat(identities.withSecondFactor).contains(lia.userId());
-        // Also shown to someone who signs in without the link. The web app accepts for them when they come from it.
-        assertThat(HttpTest.<List<Boolean>>read(get(lia, "/me"), "$.invitations[*].newAccount")).containsExactly(true);
+        // Also shown to someone who signs in without the link, who then has to answer.
+        assertThat(invitations(lia, admin)).hasSize(1);
         get(lia, "/members").expectStatus().isForbidden();
 
-        asPerson(lia, HttpMethod.POST, admin).expectStatus().isNoContent();
+        // The web app sends the key from the link without asking anything, perhaps twice.
+        var key = key(lia);
+        follow(lia, admin, key).expectStatus().isNoContent();
+        follow(lia, admin, key).expectStatus().isNoContent();
         get(lia, "/members").expectStatus().isOk();
         assertThat(HttpTest.<List<?>>read(get(lia, "/me"), "$.invitations")).isEmpty();
     }
@@ -169,9 +173,10 @@ class InvitationTests extends HttpTest {
         invite(second, email, "ADMIN").expectStatus().isCreated();
         var lia = signIn(email, second.organizationId());
 
+        // No key, so that the second is not joined without being asked either.
         assertThat(identities.passwordLinks.get(lia.userId())).endsWith("?invitation=" + second.organizationId());
         assertThat(identities.withSecondFactor).doesNotContain(lia.userId());
-        assertThat(invitations(lia, second)).extracting(invitation -> invitation.get("newAccount")).containsExactlyInAnyOrder(true, false);
+        assertThat(invitations(lia, second)).hasSize(2);
 
         asPerson(lia, HttpMethod.POST, second).expectStatus().isNoContent();
         get(new Session(first.organizationId(), lia.userId(), lia.token()), "/entities").expectStatus().isForbidden();
@@ -180,6 +185,71 @@ class InvitationTests extends HttpTest {
         send(new Session(UUID.randomUUID(), lia.userId(), token(lia.userId(), false, List.of(first.organizationId()))), HttpMethod.GET,
                 "/entities", null).expectStatus().isForbidden();
         assertThat(get(first, "/audit-events").expectBody(String.class).returnResult().getResponseBody()).doesNotContain(lia.userId().toString());
+    }
+
+    @Test
+    void onlyTheLinkThatSetThePasswordAnswersForSomeone() {
+        var first = newOrganization();
+        var second = newOrganization();
+        var email = UUID.randomUUID() + "@example.com";
+        invite(first, email, "VIEWER").expectStatus().isCreated();
+        var ignored = key(identities.byEmail(email).orElseThrow().id());
+        invite(second, email, "VIEWER").expectStatus().isCreated();
+        var lia = signIn(email, second.organizationId());
+
+        // Anyone can send her a link to the first organization, but not its key.
+        for (var guess : List.of("", UUID.randomUUID().toString(), second.organizationId().toString())) {
+            follow(lia, first, guess).expectStatus().isEqualTo(409);
+        }
+        assertThat(get(lia, "/me?invitation=" + first.organizationId()).expectBody(String.class).returnResult().getResponseBody())
+                .doesNotContain(ignored).doesNotContainIgnoringCase("key").doesNotContain("newAccount");
+
+        // By now she has a password, so the first organization's next email is one that asks, and the old key is void.
+        invite(first, email, "VIEWER").expectStatus().isCreated();
+        assertThat(mailbox.to(email).getLast().getText()).contains("?invitation=" + first.organizationId()).doesNotContain("key=");
+        follow(lia, first, ignored).expectStatus().isEqualTo(409);
+        get(new Session(first.organizationId(), lia.userId(), lia.token()), "/entities").expectStatus().isForbidden();
+        assertThat(row(first, email).get("invitedUntil")).isNotNull();
+
+        asPerson(lia, HttpMethod.POST, first).expectStatus().isNoContent();
+    }
+
+    @Test
+    void aNewPasswordLinkReplacesTheKeyWhichNobodyElseSees() {
+        var admin = newOrganization();
+        var email = UUID.randomUUID() + "@example.com";
+        var answer = new StringBuilder(body(invite(admin, email, "VIEWER")));
+        var person = identities.byEmail(email).orElseThrow().id();
+        var old = key(person);
+        answer.append(body(invite(admin, email, "VIEWER")));
+        var key = key(person);
+        assertThat(key).isNotEqualTo(old);
+
+        answer.append(body(get(admin, "/members"))).append(body(get(admin, "/audit-events")))
+                .append(body(asPlatformAdministrator(HttpMethod.GET, "/platform/organizations", null)));
+        assertThat(answer.toString()).doesNotContain(old, key).doesNotContain("newAccount").doesNotContainIgnoringCase("invitationKey");
+
+        var lia = signIn(email, admin.organizationId());
+        follow(lia, admin, old).expectStatus().isEqualTo(409);
+        // The key is worth nothing to anyone else.
+        follow(newOrganization(), admin, key).expectStatus().isNotFound();
+        follow(lia, admin, key).expectStatus().isNoContent();
+    }
+
+    /** They act for themselves here, not for UTP. */
+    @Test
+    void theLogNamesUtpsStaffOnlyOnceTheyHaveAccepted() {
+        var admin = newOrganization();
+        var rui = rui();
+        var staff = new Session(null, rui.id(), token(rui.id(), true, List.of()));
+        invite(admin, rui.email(), "VIEWER").expectStatus().isCreated();
+        asPerson(staff, HttpMethod.DELETE, admin).expectStatus().isNoContent();
+        assertThat(lastEvent(admin)).containsEntry("action", "INVITATION_REFUSED").containsEntry("actorId", null).containsEntry("staffName", null);
+
+        invite(admin, rui.email(), "VIEWER").expectStatus().isCreated();
+        asPerson(staff, HttpMethod.POST, admin).expectStatus().isNoContent();
+        assertThat(lastEvent(admin)).containsEntry("action", "INVITATION_ACCEPTED").containsEntry("actorId", rui.id().toString())
+                .containsEntry("staffName", "Test Person");
     }
 
     @Test
@@ -432,6 +502,28 @@ class InvitationTests extends HttpTest {
         // The token from before still names the organization.
         get(before, "/entities").expectStatus().isForbidden();
         assertThat(row(admin, rui.email())).containsEntry("name", "Typed Name");
+    }
+
+    /** Opens the link in the email that set the password: the web app sends its key. */
+    private RestTestClient.ResponseSpec follow(Session person, Session organization, String key) {
+        return send(HttpMethod.POST, "/invitations/" + organization.organizationId(), Map.of("key", key),
+                headers -> headers.setBearerAuth(person.token()));
+    }
+
+    private String key(Session person) {
+        return key(person.userId());
+    }
+
+    private String key(UUID person) {
+        return identities.passwordLinks.get(person).replaceFirst(".*&key=", "");
+    }
+
+    private static String body(RestTestClient.ResponseSpec response) {
+        return response.expectBody(String.class).returnResult().getResponseBody();
+    }
+
+    private Map<String, Object> lastEvent(Session admin) {
+        return HttpTest.<List<Map<String, Object>>>read(get(admin, "/audit-events"), "$.items").getFirst();
     }
 
     private Rui rui() {

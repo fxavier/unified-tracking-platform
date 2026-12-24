@@ -11,8 +11,7 @@ export type Organization = {
   permissions: string[]
 }
 export type Role = 'ADMIN' | 'MANAGER' | 'OPERATOR' | 'VIEWER'
-/** @property newAccount whether the invitation created the person's account */
-export type Invitation = { organizationId: string; organizationName: string; role: Role; newAccount: boolean }
+export type Invitation = { organizationId: string; organizationName: string; role: Role }
 export type Me = {
   name: string
   platformAdministrator: boolean

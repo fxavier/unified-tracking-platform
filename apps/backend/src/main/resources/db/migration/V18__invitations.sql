@@ -5,8 +5,8 @@ ALTER TABLE member
     ADD COLUMN invited_email     TEXT,
     ADD COLUMN invited_name      TEXT,
     ADD COLUMN invited_until     TIMESTAMPTZ,
-    -- Whether this invitation created the person's account.
-    ADD COLUMN new_account       BOOLEAN NOT NULL DEFAULT false,
+    -- Only in the email that sets the password of an account made for this invitation. Whoever has it has answered.
+    ADD COLUMN invitation_key    TEXT,
     ADD CHECK (num_nulls(invited_person_id, invited_email, invited_name, invited_until) IN (0, 4)),
     ADD UNIQUE (organization_id, invited_person_id);
 
