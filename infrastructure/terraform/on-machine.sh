@@ -59,10 +59,12 @@ if [ "$made" = 0 ]; then
     psql postgres "$administrator" postgres -v owner_password="$(password UTP_DB_OWNER_PASSWORD)" \
         -v app_password="$(password UTP_DB_APP_PASSWORD)" -v keycloak_password="$(password UTP_KEYCLOAK_DB_PASSWORD)" \
         -v traccar_password="$(password UTP_TRACCAR_DB_PASSWORD)" < "$PRODUCTION/database.sql"
-# The last thing database.sql makes is this extension, so without it the preparation stopped half-way.
-elif [ "$(psql postgres "$administrator" utp -c "SELECT count(*) FROM pg_extension WHERE extname = 'btree_gist'")" != 1 ]; then
-    echo "The database was only partly prepared, and nothing was changed now. Follow \"A database that was only partly prepared\" in docs/runbooks/staging.md." >&2
-    exit 1
+else
+    # The last thing database.sql makes is an extension in utp, so without it the preparation stopped half-way.
+    # The answers go into a variable first, so that a failed connection stops here and is not taken for that.
+    finished=$(psql postgres "$administrator" postgres -c "SELECT count(*) FROM pg_database WHERE datname = 'utp'")
+    [ "$finished" = 0 ] || finished=$(psql postgres "$administrator" utp -c "SELECT count(*) FROM pg_extension WHERE extname = 'btree_gist'")
+    [ "$finished" = 1 ] || { echo "The database was only partly prepared, and nothing was changed now. Follow \"A database that was only partly prepared\" in docs/runbooks/staging.md." >&2; exit 1; }
 fi
 
 "$PRODUCTION/deploy.sh" "$ENV_FILE" "$COMMIT"

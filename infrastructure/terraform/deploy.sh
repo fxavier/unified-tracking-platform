@@ -12,7 +12,8 @@ output() { jq -er ".$1" <<< "$outputs"; }
 export AWS_DEFAULT_REGION; AWS_DEFAULT_REGION=$(output region)
 
 certificate=$(output certificate_secret)
-if [ "$(aws secretsmanager list-secret-version-ids --secret-id "$certificate" --query 'length(Versions)')" = 0 ]; then
+versions=$(aws secretsmanager list-secret-version-ids --secret-id "$certificate" --query 'length(Versions)')
+if [ "$versions" = 0 ]; then
     echo "Making the certificate for trackers"
     WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
     "$HERE/../production/tracker-certificate.sh" "$WORK" "$(output tracker_host)"
@@ -39,13 +40,13 @@ commands=$(jq -n --arg commit "$COMMIT" --arg settings "$(output settings)" '{ex
     "curl -sfL https://codeload.github.com/fxavier/unified-tracking-platform/tar.gz/\($commit) | tar xz --strip-components 1 -C $directory",
     "bash $directory/infrastructure/terraform/on-machine.sh \($settings) \($commit)"]}')
 machine=$(output machine)
-command=$(aws ssm send-command --instance-ids "$machine" --document-name AWS-RunShellScript --parameters "$commands" --query Command.CommandId --output text)
+command=$(aws ssm send-command --instance-ids "$machine" --document-name AWS-RunShellScript --timeout-seconds 300 --parameters "$commands" --query Command.CommandId --output text)
 attempts=0
 while sleep 5; do
     if result=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$machine" --output json 2>&1); then
         case $(jq -r .Status <<< "$result") in Pending | InProgress | Delayed) ;; *) break ;; esac
     fi
-    # 35 minutes: longer than the command may run. An expired session would otherwise be asked for ever.
+    # 35 minutes: longer than the command may take to arrive (5) and to run (30). An expired session would otherwise be asked for ever.
     [ $((attempts += 1)) -lt 420 ] || { printf 'Gave up waiting for command %s. The last answer:\n%s\n' "$command" "$result" >&2; exit 1; }
 done
 jq -r '.StandardOutputContent, .StandardErrorContent' <<< "$result"

@@ -100,16 +100,19 @@ is its key: only take it out to renew the certificate, which lasts two years. Wh
 certificate" in `production.md`. In staging, from the repository:
 
 ```bash
-work=$(mktemp -d)
-aws secretsmanager get-secret-value --profile utp-staging --secret-id utp-staging/tracker-authority \
-  --query SecretString --output text > "$work/authority"
-openssl x509 -in "$work/authority" -out "$work/authority.pem"
-openssl pkey -in "$work/authority" -out "$work/authority.key"
-infrastructure/production/tracker-certificate.sh "$work" trackers.<domain>
-aws secretsmanager put-secret-value --profile utp-staging --secret-id utp-staging/tracker-certificate \
-  --secret-string "file://$work/tracker.pem"
-rm -rf "$work"
-infrastructure/terraform/deploy.sh staging <commit that runs now>
+(
+  set -e   # Never go on without the old authority: a new one would be made, and trackers would refuse the certificate.
+  work=$(mktemp -d)
+  aws secretsmanager get-secret-value --profile utp-staging --secret-id utp-staging/tracker-authority \
+    --query SecretString --output text > "$work/authority"
+  openssl x509 -in "$work/authority" -out "$work/authority.pem"
+  openssl pkey -in "$work/authority" -out "$work/authority.key"
+  infrastructure/production/tracker-certificate.sh "$work" trackers.<domain>
+  aws secretsmanager put-secret-value --profile utp-staging --secret-id utp-staging/tracker-certificate \
+    --secret-string "file://$work/tracker.pem"
+  rm -rf "$work"
+  infrastructure/terraform/deploy.sh staging <commit that runs now>
+)
 ```
 
 The deployment brings the new file to the machine, but the proxy reads it only when it starts. In a shell on the machine:
