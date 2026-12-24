@@ -35,10 +35,10 @@ Tests, in the order of the criteria, in `InvitationTests` unless stated:
 2. `theAnswerDoesNotTellWhetherAnAddressHasAnAccount`, `someoneWhoWasRemovedHasToAcceptAgain`
 3. `theAnswerDoesNotTellWhetherAnAddressHasAnAccount`, `refusalsAndFailuresDoNotTellEither`; `KeycloakTests.acceptsEveryNameThatUtpAccepts`
 4. `someoneWithAnAccountIsAskedByEmail`, `anInvitationCanBeRefused`
-5. `someoneWithoutAnAccountFollowsTheEmailThatSetsTheirPassword`, `anAccountThatNobodyHasUsedIsAskedByEachOrganization`; `KeycloakTests.sendsALinkInPortugueseThatSetsAPasswordAndEndsInTheWebApp`. That the web app then accepts without asking has no automated test.
+5. `someoneWithoutAnAccountFollowsTheEmailThatSetsTheirPassword`, `anAccountThatNobodyHasUsedIsAskedByEachOrganization`, `onlyTheLinkThatSetThePasswordAnswersForSomeone`, `aNewPasswordLinkReplacesTheKeyWhichNobodyElseSees`; `KeycloakTests.sendsALinkInPortugueseThatSetsAPasswordAndEndsInTheWebApp`. That the web app sends the key from the link by itself has no automated test.
 6. `whatWasChosenBeforeAcceptanceAppliesAfterIt`
 7. `someoneWithAnAccountIsNoMemberUntilTheyAccept`, `someoneMadeAdministratorDuringTheirAcceptanceNeedsASecondFactorFirst`, `someoneWithoutAnAccountFollowsTheEmailThatSetsTheirPassword`
-8. `anInvitationExpiresAndIsForgotten`, `aWithdrawnInvitationCannotBeAccepted`
+8. `anInvitationExpiresAndIsForgotten`, `aWithdrawnInvitationCannotBeAccepted`, `theLogNamesUtpsStaffOnlyOnceTheyHaveAccepted`
 9. `invitingAgainSendsTheEmailAgainAndKeepsOneInvitation`, `invitingTwiceAtOnceKeepsOneInvitation`
 10. `anInvitationExpiresAndIsForgotten`
 11. `aFirstAdministratorWithAnAccountIsAskedToo`, `staffCanInviteAnotherFirstAdministratorUntilOneHasAccepted`, `anOrganizationWhoseAdministratorCannotBeAskedIsNotCreated`
@@ -49,3 +49,14 @@ Decisions: 7 days, also for the link that sets a password, which lasted 12 hours
 Limits: how long an answer takes may still tell whether an account exists. Nothing limits how often someone is invited. People who were added before this change stay members. The screens were built but not seen in a browser.
 
 Full backend run on 2026-12-24: 185 tests, no failures. The web app builds.
+
+2026-12-24: The independent review found two mistakes, both fixed after a failing test.
+
+- Someone with an account could join without being asked: a flag on the invitation, not the link, decided it. Now only a random key in the email that sets the password does, and the server checks it (`onlyTheLinkThatSetThePasswordAnswersForSomeone`).
+- A refusal by a person of UTP's staff stored their name. A record without an actor now has no staff name. An acceptance does keep it: they are a member from then on, whose name the administrators see anyway, and the organization should know that they work for UTP (`theLogNamesUtpsStaffOnlyOnceTheyHaveAccepted`).
+
+People cannot change their own email or username in Keycloak with our realm file (`KeycloakTests.peopleCannotChangeTheirOwnEmail`), so nobody can take the address that someone else is invited by. Also tried by hand: a changed form at sign-in, and Keycloak's action for a new email, which is off.
+
+Limits added: Keycloak logs the link with its key when someone mistypes the new password. Only the invited person can use it. An account made for an invitation stays in Keycloak after refusal, withdrawal or expiry.
+
+Full backend run after these changes: 189 tests, no failures. The web app builds.
