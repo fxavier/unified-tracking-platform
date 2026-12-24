@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import com.utp.organization.IdentityProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 
@@ -115,6 +116,19 @@ class SupportAccessTests extends HttpTest {
                 "FLEET_VIEWED", "GEOFENCES_VIEWED", "HISTORY_VIEWED", "TRIPS_VIEWED");
         assertThat(events).filteredOn("action", "HISTORY_VIEWED").extracting("purpose", "entityId")
                 .containsExactly(org.assertj.core.groups.Tuple.tuple("CUSTOMER_QUERY", truck.entityId()));
+    }
+
+    @Test
+    void theLongestNameStopsNoStaff() {
+        var admin = newOrganization();
+        grant(admin);
+        var part = "x".repeat(255);
+        var id = UUID.randomUUID();
+        identities.people.put(id, new IdentityProvider.Person(id, id + "@example.com", part + " " + part));
+        get(new Session(admin.organizationId(), id, token(id, true, Set.<UUID>of())), "/alerts").expectStatus().isOk();
+
+        assertThat(HttpTest.<List<String>>read(get(admin, "/audit-events"), "$.items[?(@.action == 'ALERTS_VIEWED')].staffName"))
+                .containsExactly(part + " " + part);
     }
 
     @Test
