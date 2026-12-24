@@ -71,10 +71,11 @@ class SuspensionTests extends HttpTest {
         clock.advance(Duration.ofMinutes(1));
         // Trackers and Traccar may still hold what was recorded meanwhile.
         report(truck, day31.plus(Duration.ofDays(1)), -25.9, 32.7);
-        report(truck, now(), -25.9, 32.8);
+        var afterwards = now();
+        report(truck, afterwards, -25.9, 32.8);
 
-        assertThat(HttpTest.<List<String>>read(history(admin, truck.entityId(), lastDay.minusSeconds(60), now().plusSeconds(60), "OPERATIONS"),
-                "$[*].recordedAt")).containsExactly(lastDay.toString(), now().toString());
+        assertThat(HttpTest.<List<String>>read(history(admin, truck.entityId(), lastDay.minusSeconds(60), afterwards.plusSeconds(60), "OPERATIONS"),
+                "$[*].recordedAt")).containsExactly(lastDay.toString(), afterwards.toString());
         assertThat(HttpTest.<List<?>>read(get(admin, "/tracking/quarantine"), "$")).isEmpty();
         assertThat(start).isBefore(lastDay);
     }
