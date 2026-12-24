@@ -13,6 +13,9 @@ public interface IdentityProvider {
     /** @return the identifier that both sides use for the organization */
     UUID createOrganization(String name);
 
+    /** Refuses a name that another organization has. Repeating a rename changes nothing. */
+    void renameOrganization(UUID organizationId, String name);
+
     void deleteOrganization(UUID organizationId);
 
     /** Finds the person by email, or creates and invites them, and adds them to the organization. */

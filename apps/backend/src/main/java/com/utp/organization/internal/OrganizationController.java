@@ -12,6 +12,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -38,7 +39,7 @@ class OrganizationController {
     record Administrator(@NotBlank @Email String email, @NotBlank String firstName, @NotBlank String lastName) {
     }
 
-    record OrganizationChanges(@Size(min = 1, max = 200) String name, ZoneId timeZone,
+    record OrganizationChanges(@Pattern(regexp = ".*\\S.*") @Size(max = 200) String name, ZoneId timeZone,
             @Min(30) @Max(365) Integer retentionDays) {
     }
 

@@ -7,8 +7,11 @@ import java.util.UUID;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import org.hibernate.annotations.DynamicUpdate;
 
+/** Updates only what has changed, so that of two requests at once neither undoes the other. */
 @Entity
+@DynamicUpdate
 class Organization {
 
     @Id

@@ -19,6 +19,8 @@ class FakeIdentityProvider implements IdentityProvider {
     final Map<UUID, Person> people = new HashMap<>();
     final Map<UUID, Set<UUID>> memberships = new HashMap<>();
     final Set<UUID> withSecondFactor = new HashSet<>();
+    /** What happens between a rename in Keycloak and its answer. */
+    volatile Runnable afterRename = () -> { };
 
     @Override
     public synchronized UUID createOrganization(String name) {
@@ -28,6 +30,19 @@ class FakeIdentityProvider implements IdentityProvider {
         var id = UUID.randomUUID();
         organizations.put(id, name);
         return id;
+    }
+
+    @Override
+    public void renameOrganization(UUID organizationId, String name) {
+        rename(organizationId, name);
+        afterRename.run();
+    }
+
+    private synchronized void rename(UUID organizationId, String name) {
+        if (organizations.entrySet().stream().anyMatch(other -> other.getValue().equals(name) && !other.getKey().equals(organizationId))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An organization with this name already exists");
+        }
+        organizations.put(organizationId, name);
     }
 
     @Override
