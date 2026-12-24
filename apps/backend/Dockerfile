@@ -1,0 +1,14 @@
+FROM eclipse-temurin:25-jdk-alpine AS build
+WORKDIR /app
+COPY .mvn .mvn
+COPY mvnw pom.xml ./
+COPY src src
+# Tests need Docker, so they run in CI, not here.
+RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -ntp package -DskipTests
+
+FROM eclipse-temurin:25-jre-alpine
+RUN adduser -D utp
+USER utp
+COPY --from=build /app/target/utp-backend-*.jar /app.jar
+EXPOSE 8080
+ENTRYPOINT ["java", "-jar", "/app.jar"]

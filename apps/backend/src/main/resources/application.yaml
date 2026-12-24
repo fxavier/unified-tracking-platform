@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: utp
+  # The application connects as a restricted role; only Flyway connects as the owner (ADR-012).
+  datasource:
+    url: ${UTP_DB_URL:jdbc:postgresql://localhost:5432/utp}
+    username: utp_app
+    password: ${UTP_DB_APP_PASSWORD}
+    hikari:
+      # The default of 30 s would leave every request hanging while the database is down.
+      connection-timeout: 3000
+  flyway:
+    user: utp_owner
+    password: ${UTP_DB_OWNER_PASSWORD}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-components: always
