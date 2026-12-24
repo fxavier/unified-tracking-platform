@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 
 import com.jayway.jsonpath.JsonPath;
@@ -124,6 +125,28 @@ abstract class HttpTest {
 
     RestTestClient.ResponseSpec patch(Session session, String path, Object body) {
         return send(session, HttpMethod.PATCH, path, body);
+    }
+
+    String vehicle(Session session, String plate) {
+        return read(post(session, "/entities", Map.of("name", "Vehicle " + plate, "vehicle", Map.of("plate", plate)))
+                .expectStatus().isCreated(), "$.id");
+    }
+
+    String asset(Session session, String name) {
+        return read(post(session, "/entities", Map.of("name", name)).expectStatus().isCreated(), "$.id");
+    }
+
+    String tracker(Session session) {
+        return read(post(session, "/sources", Map.of("externalId", imei(), "model", "FMC130")).expectStatus().isCreated(), "$.id");
+    }
+
+    static String imei() {
+        return "35" + ThreadLocalRandom.current().nextLong(1_000_000_000_000L, 10_000_000_000_000L);
+    }
+
+    RestTestClient.ResponseSpec assign(Session session, String tracker, String entity, String from) {
+        return post(session, "/sources/" + tracker + "/assignments",
+                from == null ? Map.of("entityId", entity) : Map.of("entityId", entity, "from", from));
     }
 
     RestTestClient.ResponseSpec send(Session session, HttpMethod method, String path, Object body) {

@@ -8,6 +8,13 @@ export const actions: Record<string, string> = {
   ORGANIZATION_CREATED: 'Organização criada',
   ORGANIZATION_UPDATED: 'Organização alterada',
   ORGANIZATION_ACCESS_REFUSED: 'Acesso a outra organização recusado',
+  ENTITY_CREATED: 'Veículo ou ativo criado',
+  ENTITY_UPDATED: 'Veículo ou ativo alterado',
+  ENTITY_ARCHIVED: 'Veículo ou ativo arquivado',
+  SOURCE_REGISTERED: 'Rastreador registado',
+  SOURCE_REVOKED: 'Rastreador revogado',
+  SOURCE_ASSIGNED: 'Rastreador associado',
+  SOURCE_UNASSIGNED: 'Rastreador desassociado',
   NOT_FOUND: 'Pedido de um registo inexistente',
 }
 
