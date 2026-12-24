@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (Prove the dependency baseline (TASK-068))
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** `../PRD.md`
 
@@ -12,7 +12,7 @@
 - [x] An HTTP-level test runs the whole backend against PostgreSQL + PostGIS in Testcontainers, connected as the restricted application role
 - [x] The module-boundary check passes with the modules of 1.2.0 §3.2
 - [x] A check fails if a table with an organization identifier lacks forced row-level security
-- [ ] CI runs the full build. This needs UTP to have its own repository and remote; ask the user before creating either
+- [x] CI runs the full build. This needs UTP to have its own repository and remote; ask the user before creating either
 
 ## Comments
 
@@ -23,3 +23,5 @@ The criterion about replacing the clock, email, Traccar and Keycloak in tests mo
 The browser check first failed: with the database stopped, requests waited 30 seconds and the page kept showing it as available. The connection pool now gives up after 3 seconds, and the check passes.
 
 2026-12-24: Pushed to GitHub. CI was triggered, but GitHub did not start the jobs because of a billing problem on the account (run 51574152863). The same commands were run from a fresh clone instead. Remaining: a green CI run once billing is fixed.
+
+2026-12-24: The user made the repository public, which removed the billing block. CI passed on Linux with Temurin 25 (run 51576692778).
