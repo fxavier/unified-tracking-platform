@@ -1,5 +1,8 @@
 package com.utp.organization.internal;
 
+import static com.utp.organization.IdentityProvider.PERSON_NAME;
+
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -8,6 +11,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -25,15 +30,20 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 class MemberController {
 
-    record NewMember(@NotBlank @Email String email, @NotBlank String firstName, @NotBlank String lastName,
+    record NewMember(@NotBlank @Email @Size(max = 255) String email,
+            @NotBlank @Pattern(regexp = PERSON_NAME) String firstName, @NotBlank @Pattern(regexp = PERSON_NAME) String lastName,
             @NotNull Role role, boolean allEntities) {
     }
 
     record MemberChanges(Role role, Boolean allEntities, Boolean alertEmails) {
     }
 
+    /**
+     * @param userId       until someone accepts, an identifier of the invitation only
+     * @param invitedUntil null for a member; for someone who was invited, name and email are what the administrator typed
+     */
     record MemberView(UUID userId, String name, String email, Role role, boolean allEntities,
-            boolean alertEmails) {
+            boolean alertEmails, Instant invitedUntil) {
     }
 
     /** What members decide for themselves. */

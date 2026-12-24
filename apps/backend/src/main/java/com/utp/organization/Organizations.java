@@ -54,7 +54,7 @@ public class Organizations {
 
     /** Members of the current organization who want an email about alerts and whose role may read them. */
     public List<Recipient> alertEmailRecipients() {
-        return jdbc.sql("SELECT user_id, role, all_entities, alert_emails FROM member")
+        return jdbc.sql("SELECT user_id, role, all_entities, alert_emails FROM member WHERE invited_until IS NULL")
                 .query((row, number) -> Role.valueOf(row.getString("role")).wantsAlertEmails(row.getObject("alert_emails", Boolean.class))
                         ? Optional.of(new Recipient(row.getObject("user_id", UUID.class), row.getBoolean("all_entities")))
                         : Optional.<Recipient>empty())
@@ -84,12 +84,13 @@ public class Organizations {
         });
     }
 
+    /** Also true for the identifier of someone invited, whose access can be prepared. */
     public boolean isMember(UUID userId) {
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM member WHERE user_id = ?)").param(userId).query(Boolean.class).single();
     }
 
     public List<UUID> administrators() {
-        return jdbc.sql("SELECT user_id FROM member WHERE role = 'ADMIN'").query(UUID.class).list();
+        return jdbc.sql("SELECT user_id FROM member WHERE role = 'ADMIN' AND invited_until IS NULL").query(UUID.class).list();
     }
 
     /** The time zone of the current organization. */

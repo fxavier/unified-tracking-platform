@@ -46,11 +46,10 @@ class KeycloakIdentityProvider implements IdentityProvider {
     private final String realm;
     private final String clientId;
     private final String clientSecret;
-    private final String publicUrl;
 
     KeycloakIdentityProvider(@Value("${utp.keycloak.url}") String url, @Value("${utp.keycloak.realm}") String realm,
             @Value("${utp.keycloak.client-id}") String clientId,
-            @Value("${utp.keycloak.client-secret}") String clientSecret, @Value("${utp.public-url}") String publicUrl) {
+            @Value("${utp.keycloak.client-secret}") String clientSecret) {
         var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
         factory.setReadTimeout(Duration.ofSeconds(10));
         this.http = RestClient.builder().baseUrl(url).requestFactory(factory).build();
@@ -58,7 +57,6 @@ class KeycloakIdentityProvider implements IdentityProvider {
         this.realm = realm;
         this.clientId = clientId;
         this.clientSecret = clientSecret;
-        this.publicUrl = publicUrl;
     }
 
     @Override
@@ -94,26 +92,41 @@ class KeycloakIdentityProvider implements IdentityProvider {
     }
 
     @Override
-    public UUID addToOrganization(UUID organizationId, String email, String firstName, String lastName) {
+    public Account account(String email, String firstName, String lastName) {
         var admin = admin();
-        var existing = admin.get().uri("/users?email={email}&exact=true", email).retrieve().body(User[].class);
-        var userId = existing.length > 0 ? existing[0].id() : createdId(admin.post().uri("/users")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("username", email, "email", email, "firstName", firstName, "lastName", lastName,
-                        "enabled", true, "requiredActions", List.of(SET_PASSWORD)))
-                .retrieve().toBodilessEntity());
-        // Also covers a person whose earlier invitation was never sent or never used.
-        if (existing.length == 0 || existing[0].requiredActions().contains(SET_PASSWORD)) {
-            admin.put().uri("/users/{id}/execute-actions-email?client_id=utp-web&redirect_uri={url}", userId, publicUrl).contentType(MediaType.APPLICATION_JSON)
-                    .body(List.of(SET_PASSWORD)).retrieve().toBodilessEntity();
-        }
+        return existing(admin, email).orElseGet(() -> {
+            try {
+                return new Account(createdId(admin.post().uri("/users").contentType(MediaType.APPLICATION_JSON)
+                        .body(Map.of("username", email, "email", email, "firstName", firstName, "lastName", lastName,
+                                "enabled", true, "requiredActions", List.of(SET_PASSWORD)))
+                        .retrieve().toBodilessEntity()), true, true);
+            } catch (HttpClientErrorException.Conflict e) {
+                // Another organization invited the same person at this moment.
+                return existing(admin, email).orElseThrow(() -> e);
+            }
+        });
+    }
+
+    private static Optional<Account> existing(RestClient admin, String email) {
+        return Arrays.stream(admin.get().uri("/users?email={email}&exact=true", email).retrieve().body(User[].class))
+                .map(user -> new Account(user.id(), false, user.requiredActions().contains(SET_PASSWORD))).findFirst();
+    }
+
+    @Override
+    public void sendPasswordLink(UUID userId, String continueTo) {
+        admin().put().uri("/users/{id}/execute-actions-email?client_id=utp-web&lifespan={seconds}&redirect_uri={url}", userId,
+                        Invitations.VALID_FOR.toSeconds(), continueTo)
+                .contentType(MediaType.APPLICATION_JSON).body(List.of(SET_PASSWORD)).retrieve().toBodilessEntity();
+    }
+
+    @Override
+    public void addToOrganization(UUID organizationId, UUID userId) {
         try {
-            admin.post().uri("/organizations/{id}/members", organizationId).contentType(MediaType.APPLICATION_JSON)
+            admin().post().uri("/organizations/{id}/members", organizationId).contentType(MediaType.APPLICATION_JSON)
                     .body(userId.toString()).retrieve().toBodilessEntity();
         } catch (HttpClientErrorException.Conflict e) {
             // Already belongs to the organization, which is what was asked for.
         }
-        return userId;
     }
 
     @Override

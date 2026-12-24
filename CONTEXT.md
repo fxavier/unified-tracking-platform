@@ -66,6 +66,10 @@ _Avoid_: Tenant, company, client, account
 A person who belongs to an organization and can use UTP on its behalf, for all of its tracked entities or only some. Only members receive alerts.
 _Avoid_: User, recipient, contact
 
+**Invitation**:
+A request to a person to become a member of an organization. Until they accept it they are not a member, and the organization knows of them only what it typed. It can be refused or withdrawn, and expires after 7 days.
+_Avoid_: Pending member, request
+
 **Offline**:
 The condition of a tracked entity whose source has been silent for longer than expected. It says nothing about the cause: no signal and a disabled tracker look the same. A source that reports without knowing where it is, is not silent.
 _Avoid_: Disconnected, inactive, lost

@@ -28,7 +28,7 @@ createRoot(document.getElementById('root')!).render(
       scope="openid profile email organization:*"
       // Tokens stay in memory only (specification §8.1). After a reload, Keycloak's own session signs the person in again.
       userStore={new WebStorageStateStore({ store: new InMemoryWebStorage() })}
-      onSigninCallback={(user) => history.replaceState(null, '', `/${user?.url_state ?? ''}`)}
+      onSigninCallback={(user) => history.replaceState(null, '', `/${user?.state ?? ''}`)}
     >
       <QueryClientProvider client={queryClient}>
         <App />
