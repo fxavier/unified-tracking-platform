@@ -13,6 +13,8 @@ const roles: Record<Role, string> = {
   OPERATOR: 'Operador',
   VIEWER: 'Leitor',
 }
+/** What the server does for a member who has chosen nothing. */
+const getsEmailsByDefault = (role: Role) => role === 'ADMIN' || role === 'MANAGER'
 const roleOptions = Object.entries(roles).map(([value, label]) => (
   <option key={value} value={value}>
     {label}
@@ -103,6 +105,11 @@ function EditMember({ member, close }: { member: Member; close: () => void }) {
   const { id, timeZone } = useOrganization()
   const [allEntities, setAllEntities] = useState(member.allEntities)
   const [role, setRole] = useState(member.role)
+  // Undefined until the person changes the box: only then is it sent, so that the role's default keeps applying.
+  const [alertEmails, setAlertEmails] = useState<boolean>()
+  // The API tells only what applies now. Differing from the default proves a choice, which outlasts a change of role.
+  const chosenBefore = member.role !== 'VIEWER' && member.alertEmails !== getsEmailsByDefault(member.role)
+  const keeps = role === member.role || chosenBefore
   const entities = useEntities()
   const access = useQuery({
     queryKey: [id, 'access', member.userId],
@@ -111,7 +118,7 @@ function EditMember({ member, close }: { member: Member; close: () => void }) {
   const save = useMutation({
     mutationFn: async (form: HTMLFormElement) => {
       const data = new FormData(form)
-      await api(`/members/${member.userId}`, { method: 'PATCH', body: { role, allEntities, alertEmails: role === 'VIEWER' ? null : data.has('alertEmails') } })
+      await api(`/members/${member.userId}`, { method: 'PATCH', body: { role, allEntities, alertEmails: role === 'VIEWER' ? null : (alertEmails ?? null) } })
       if (!allEntities) {
         const body = data.getAll('entity').map((entityId) => {
           const until = data.get(`until-${entityId}`)
@@ -125,7 +132,8 @@ function EditMember({ member, close }: { member: Member; close: () => void }) {
       close()
     },
   })
-  if (!access.data) return <ErrorMessage error={access.error} />
+  // Saving without the list of entities would take away every grant.
+  if (!access.data || !entities.data) return <ErrorMessage error={access.error ?? entities.error} />
 
   return (
     <Card title={`Editar ${member.name}`}>
@@ -139,12 +147,21 @@ function EditMember({ member, close }: { member: Member; close: () => void }) {
         <Select label="Função" value={role} onChange={(event) => setRole(event.target.value as Role)}>
           {roleOptions}
         </Select>
-        {role !== 'VIEWER' && <Checkbox label="Recebe os alertas por email" name="alertEmails" defaultChecked={member.alertEmails} />}
+        {role !== 'VIEWER' && (
+          <Checkbox
+            label="Recebe os alertas por email"
+            checked={alertEmails ?? (keeps ? member.alertEmails : getsEmailsByDefault(role))}
+            onChange={(event) => setAlertEmails(event.target.checked)}
+          />
+        )}
+        {role !== 'VIEWER' && alertEmails === undefined && !keeps && (
+          <p className="text-sm">Se os emails já tiverem sido escolhidos para este membro, essa escolha mantém-se.</p>
+        )}
         <Checkbox label="Pode ver toda a frota" checked={allEntities} onChange={(event) => setAllEntities(event.target.checked)} />
         {!allEntities && (
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Veículos e ativos visíveis, com data de fim opcional</legend>
-            {entities.data?.map((entity) => {
+            {entities.data.map((entity) => {
               const current = access.data.find(({ entityId }) => entityId === entity.id)
               return (
                 <div key={entity.id} className="flex flex-wrap items-center justify-between gap-2">

@@ -13,6 +13,8 @@ type Trip = { startedAt: string; endedAt: string; inProgress: boolean; distanceM
 type Request = { entityId: string; from: string; to: string }
 
 const DAY = 24 * 3600_000
+// A period that ended this little before it was asked for still counts as reaching the present: the fields hold whole minutes.
+const PRESENT = 5 * 60_000
 
 export function HistoryPage() {
   const api = useApi()
@@ -80,7 +82,9 @@ export function HistoryPage() {
             {trips.data.map((trip) => (
               <tr key={trip.startedAt}>
                 <td>{formatTime(trip.startedAt, timeZone)}</td>
-                <td>{trip.inProgress ? 'Em curso' : formatTime(trip.endedAt, timeZone)}</td>
+                <td>
+                  {trip.inProgress && Date.parse(asked.to) >= trips.submittedAt - PRESENT ? 'Em curso' : formatTime(trip.endedAt, timeZone)}
+                </td>
                 <td>{formatDistance(trip)}</td>
                 <td>
                   <Button
@@ -137,9 +141,10 @@ function Export({ request }: { request: Request }) {
         onSubmit={(event) => {
           event.preventDefault()
           const values = formValues(event.currentTarget)
+          const purpose = event.currentTarget.elements.namedItem('purpose') as HTMLSelectElement
           const wrong = problemWith(request, values.kind === 'TRIPS' ? 31 : 7)
           setProblem(wrong)
-          if (!wrong) create.mutate({ ...request, ...values })
+          if (!wrong) create.mutate({ ...request, ...values }, { onSuccess: () => void (purpose.value = '') })
         }}
       >
         <Select label="Conteúdo" name="kind">

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { formatTime, useApi, useOrganization } from '../api'
+import { formatTime, fromLocalInput, useApi, useOrganization } from '../api'
 import { Button, Card, ErrorMessage, formValues, Input, Select, Table } from '../ui'
 import { useEntities } from './FleetPage'
 
@@ -88,8 +88,11 @@ export function TrackersPage() {
               className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault()
-                const { sourceId, entityId } = formValues(event.currentTarget)
-                change.mutate({ path: `/sources/${sourceId}/assignments`, body: { entityId } })
+                const form = event.currentTarget
+                const { sourceId, entityId, from } = formValues(form)
+                const body = { entityId, from: from ? fromLocalInput(from, timeZone) : null }
+                // Emptied, so that a past date is not used again for the next tracker.
+                change.mutate({ path: `/sources/${sourceId}/assignments`, body }, { onSuccess: () => form.reset() })
               }}
             >
               <Select label="Rastreador" name="sourceId" required>
@@ -108,7 +111,8 @@ export function TrackersPage() {
                   </option>
                 ))}
               </Select>
-              <Button type="submit">Associar a partir de agora</Button>
+              <Input label="Desde (vazio: agora)" name="from" type="datetime-local" />
+              <Button type="submit">Associar</Button>
             </form>
           </Card>
         </div>
