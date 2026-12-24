@@ -31,7 +31,6 @@ class TraccarSync {
     private static final Duration OUTAGE = Duration.ofMinutes(25);
     private static final Duration OVERLAP_WHEN_DEEP = Duration.ofHours(25);
     private static final Duration TRACCAR_KEEPS = Duration.ofDays(14);
-    private static final Duration CLOCK_TOLERANCE = Duration.ofMinutes(5);
     private static final int BATCH = 500;
 
     private final TraccarClient traccar;
@@ -110,7 +109,7 @@ class TraccarSync {
             var positions = traccar.positions(device, start, end.isBefore(to) ? end : to).stream()
                     .filter(position -> !position.serverTime().toInstant().isBefore(since))
                     // Time has passed since, so ingestion could no longer tell that this was in the future.
-                    .filter(position -> !position.fixTime().isAfter(position.serverTime().plus(CLOCK_TOLERANCE)))
+                    .filter(position -> !position.fixTime().isAfter(position.serverTime().plus(SourceDirectory.CLOCK_TOLERANCE)))
                     .map(position -> position.toIncoming(uniqueId))
                     .sorted(Comparator.comparing(IncomingPosition::recordedAt)).toList();
             for (int i = 0; i < positions.size(); i += BATCH) {
