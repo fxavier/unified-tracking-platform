@@ -4,25 +4,48 @@ An administrator who adds the email address of someone from another organization
 
 **Blocked by:** None
 
-**Status:** in progress
+**Status:** done
 
 **Decision of the owner, 2026-12-24:** a person who already has an account must accept before becoming a member of another organization. Until then the administrator sees only what they typed, and must not learn from UTP's answer whether the email address already has an account. A person without an account keeps the present flow: an invitation by email, which they have to follow anyway.
 
 **Design:** `docs/adr/0021-invitations.md`
 
-- [ ] A person who already has an account is no member until they accept: no access, no alert emails, not counted as an administrator
-- [ ] Until then the administrator sees the email and name they typed, and nothing from Keycloak
-- [ ] UTP answers the same for an address with and without an account: status, fields, errors, member list and audit log
-- [ ] The invited person gets an email in Portuguese whose link shows the invitation, which only they can accept or refuse
-- [ ] A person without an account sets a password from the email and becomes a member by opening the link in it, with no further question
-- [ ] Role, access to the whole fleet and access to single vehicles can be set and changed before acceptance, and apply from then on
-- [ ] A second factor is required of a future administrator only once they accept, unless the invitation created their account
-- [ ] The administrator sees who is still invited and until when, and can withdraw the invitation; it then cannot be accepted
-- [ ] Inviting the same person again sends the email again and keeps one invitation; a member cannot be invited
-- [ ] An invitation expires after 7 days, and what was typed is deleted with the organization's retention period
-- [ ] Creating an organization whose first administrator already has an account works the same way, and UTP's staff can invite another first administrator until one has accepted
-- [ ] When a step fails in the middle, or two requests coincide, nobody becomes a member without having accepted, and trying again works
+- [x] A person who already has an account is no member until they accept: no access, no alert emails, not counted as an administrator
+- [x] Until then the administrator sees the email and name they typed, and nothing from Keycloak
+- [x] UTP answers the same for an address with and without an account: status, fields, errors, member list and audit log
+- [x] The invited person gets an email in Portuguese whose link shows the invitation, which only they can accept or refuse
+- [x] A person without an account sets a password from the email and becomes a member by opening the link in it, with no further question
+- [x] Role, access to the whole fleet and access to single vehicles can be set and changed before acceptance, and apply from then on
+- [x] A second factor is required of a future administrator only once they accept, unless the invitation created their account
+- [x] The administrator sees who is still invited and until when, and can withdraw the invitation; it then cannot be accepted
+- [x] Inviting the same person again sends the email again and keeps one invitation; a member cannot be invited
+- [x] An invitation expires after 7 days, and what was typed is deleted with the organization's retention period
+- [x] Creating an organization whose first administrator already has an account works the same way, and UTP's staff can invite another first administrator until one has accepted
+- [x] When a step fails in the middle, or two requests coincide, nobody becomes a member without having accepted, and trying again works
 
 ## Comments
 
 2026-12-24: Found in the review of pull request #1.
+
+2026-12-24: Done. UTP keeps the invitation and sends the email itself; Keycloak's own invitations were tried on 26.8.4 and rejected (ADR-0021). No realm or production setting changes.
+
+Tests, in the order of the criteria, in `InvitationTests` unless stated:
+
+1. `someoneWithAnAccountIsNoMemberUntilTheyAccept`, `anInvitedPersonGetsNoAlertEmails`
+2. `theAnswerDoesNotTellWhetherAnAddressHasAnAccount`, `someoneWhoWasRemovedHasToAcceptAgain`
+3. `theAnswerDoesNotTellWhetherAnAddressHasAnAccount`, `refusalsAndFailuresDoNotTellEither`; `KeycloakTests.acceptsEveryNameThatUtpAccepts`
+4. `someoneWithAnAccountIsAskedByEmail`, `anInvitationCanBeRefused`
+5. `someoneWithoutAnAccountFollowsTheEmailThatSetsTheirPassword`, `anAccountThatNobodyHasUsedIsAskedByEachOrganization`; `KeycloakTests.sendsALinkInPortugueseThatSetsAPasswordAndEndsInTheWebApp`. That the web app then accepts without asking has no automated test.
+6. `whatWasChosenBeforeAcceptanceAppliesAfterIt`
+7. `someoneWithAnAccountIsNoMemberUntilTheyAccept`, `someoneMadeAdministratorDuringTheirAcceptanceNeedsASecondFactorFirst`, `someoneWithoutAnAccountFollowsTheEmailThatSetsTheirPassword`
+8. `anInvitationExpiresAndIsForgotten`, `aWithdrawnInvitationCannotBeAccepted`
+9. `invitingAgainSendsTheEmailAgainAndKeepsOneInvitation`, `invitingTwiceAtOnceKeepsOneInvitation`
+10. `anInvitationExpiresAndIsForgotten`
+11. `aFirstAdministratorWithAnAccountIsAskedToo`, `staffCanInviteAnotherFirstAdministratorUntilOneHasAccepted`, `anOrganizationWhoseAdministratorCannotBeAskedIsNotCreated`
+12. `anAcceptanceThatFailsHalfwayCanBeRepeated`, `anInvitationWithdrawnDuringItsAcceptanceIsWithdrawn`, `acceptingTwiceAtOnceJoinsOnce`
+
+Decisions: 7 days, also for the link that sets a password, which lasted 12 hours before. A person without an account is shown as invited until they open the link, because showing them as a member at once would tell that they had none. Names that Keycloak refuses are now refused with a 400 for everyone. An organization has no members until its first administrator accepts.
+
+Limits: how long an answer takes may still tell whether an account exists. Nothing limits how often someone is invited. People who were added before this change stay members. The screens were built but not seen in a browser.
+
+Full backend run on 2026-12-24: 185 tests, no failures. The web app builds.
