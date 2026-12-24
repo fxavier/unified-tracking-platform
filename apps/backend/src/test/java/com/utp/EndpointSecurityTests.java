@@ -51,6 +51,10 @@ class EndpointSecurityTests extends HttpTest {
             Map.entry("POST /internal/ingest/traccar", ANYONE),
 
             Map.entry("GET /api/v1/me", SIGNED_IN),
+            // Only one's own invitation.
+            Map.entry("POST /api/v1/invitations/{organizationId}", SIGNED_IN),
+            Map.entry("DELETE /api/v1/invitations/{organizationId}", SIGNED_IN),
+            Map.entry("POST /api/v1/platform/organizations/{id}/administrator", PLATFORM_ADMINISTRATOR),
             Map.entry("GET /api/v1/members/{userId}/entity-access", permission("members:manage")),
             Map.entry("PUT /api/v1/members/{userId}/entity-access", permission("members:manage")),
             Map.entry("GET /api/v1/my-settings", permission("alerts:read")),

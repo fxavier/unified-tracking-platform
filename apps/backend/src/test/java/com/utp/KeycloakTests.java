@@ -3,9 +3,15 @@ package com.utp;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
+import com.jayway.jsonpath.JsonPath;
 import com.utp.organization.IdentityProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +21,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 import org.testcontainers.containers.GenericContainer;
@@ -53,9 +60,14 @@ class KeycloakTests extends HttpTest {
     IdentityProvider keycloak;
 
     @Test
-    void createsAnOrganizationAndInvitesItsAdministrator() {
+    void createsAnAccountThatNeedsAPasswordAndAddsItToAnOrganization() {
         var organization = keycloak.createOrganization("Transportes Ana");
-        var ana = keycloak.addToOrganization(organization, "ana@example.com", "Ana", "Macuácua");
+        var account = keycloak.account("ana@example.com", "Ana", "Macuácua");
+        var ana = account.id();
+        assertThat(account).isEqualTo(new IdentityProvider.Account(ana, true, true));
+        assertThat(keycloak.members(organization)).isEmpty();
+        keycloak.addToOrganization(organization, ana);
+        keycloak.addToOrganization(organization, ana);
         keycloak.requireSecondFactor(ana);
 
         assertThat(keycloak.find(ana)).hasValueSatisfying(person -> {
@@ -63,9 +75,6 @@ class KeycloakTests extends HttpTest {
             assertThat(person.name()).isEqualTo("Ana Macuácua");
         });
         assertThat(keycloak.members(organization)).extracting(IdentityProvider.Person::id).containsExactly(ana);
-        assertThat(keycloak.addToOrganization(organization, "ana@example.com", "Ana", "Macuácua")).isEqualTo(ana);
-        assertThat(RestClient.create("http://localhost:" + MAIL.getMappedPort(8025)).get().uri("/api/v1/messages")
-                .retrieve().body(String.class)).contains("ana@example.com");
 
         keycloak.removeFromOrganization(organization, ana);
         keycloak.removeFromOrganization(organization, ana);
@@ -74,9 +83,55 @@ class KeycloakTests extends HttpTest {
     }
 
     @Test
+    void findsAnAccountWithoutChangingIt() {
+        var ana = keycloak.account("find@example.com", "Ana", "Macuácua").id();
+
+        assertThat(keycloak.account("Find@Example.com", "Outro", "Nome")).isEqualTo(new IdentityProvider.Account(ana, false, true));
+        assertThat(keycloak.find(ana)).hasValueSatisfying(person -> assertThat(person.name()).isEqualTo("Ana Macuácua"));
+
+        usePassword(ana);
+        assertThat(keycloak.account("find@example.com", "Ana", "Macuácua")).isEqualTo(new IdentityProvider.Account(ana, false, false));
+    }
+
+    @Test
+    void sendsALinkInPortugueseThatSetsAPasswordAndEndsInTheWebApp() {
+        var ana = keycloak.account("link@example.com", "Ana", "Macuácua").id();
+
+        keycloak.sendPasswordLink(ana, "http://localhost:8080/?invitation=" + ana);
+
+        var mailbox = RestClient.create("http://localhost:" + MAIL.getMappedPort(8025));
+        String id = JsonPath.read(mailbox.get().uri("/api/v1/search?query={query}", "to:link@example.com").retrieve().body(String.class),
+                "$.messages[0].ID");
+        String text = JsonPath.read(mailbox.get().uri("/api/v1/message/{id}", id).retrieve().body(String.class), "$.Text");
+        assertThat(text).contains("Atualizar Palavra-passe").contains("7 dias");
+        // The token in the link holds, among other things, where it ends.
+        var token = text.replaceFirst("(?s).*key=[^.]+\\.([^.]+)\\..*", "$1");
+        assertThat(new String(Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8))
+                .contains("http://localhost:8080/?invitation=" + ana);
+    }
+
+    /** UTP refuses these itself. If only Keycloak did, a refusal would tell that the address has no account yet. */
+    @Test
+    void acceptsEveryNameThatUtpAccepts() {
+        var everyCharacter = "A" + IntStream.rangeClosed(' ', 'ſ').mapToObj(Character::toString)
+                .filter(character -> character.matches(IdentityProvider.PERSON_NAME)).collect(Collectors.joining()) + "A";
+        assertThat(everyCharacter).contains("'", "-", ".", "ç", "é").hasSizeGreaterThan(255);
+        for (var name : List.of("x".repeat(255), everyCharacter.substring(0, 200), "A" + everyCharacter.substring(200))) {
+            assertThat(name).matches(IdentityProvider.PERSON_NAME);
+            assertThat(keycloak.account(UUID.randomUUID() + "@example.com", name, name).created()).as(name).isTrue();
+        }
+        for (var symbol : "<>&\"$%!#?§;*~/\\|^=[]{}()\u0007\n\u0085\u2028".split("")) {
+            assertThat("A" + symbol).doesNotMatch(IdentityProvider.PERSON_NAME);
+            assertThatThrownBy(() -> keycloak.account(UUID.randomUUID() + "@example.com", "A" + symbol, "B")).as(symbol)
+                    .isInstanceOf(HttpClientErrorException.BadRequest.class);
+        }
+    }
+
+    @Test
     void renamesAnOrganizationAndFreesItsName() {
         var organization = keycloak.createOrganization("Before");
-        var ana = keycloak.addToOrganization(organization, "rename@example.com", "Ana", "Macuácua");
+        var ana = keycloak.account("rename@example.com", "Ana", "Macuácua").id();
+        keycloak.addToOrganization(organization, ana);
         var alias = inKeycloak(organization).get("alias");
 
         keycloak.renameOrganization(organization, "After");
@@ -102,12 +157,25 @@ class KeycloakTests extends HttpTest {
         assertThat(inKeycloak(organization)).containsEntry("name", "Free");
     }
 
+    /** What is left of an account once the person has followed the link. */
+    private static void usePassword(UUID person) {
+        admin().put().uri("/users/{id}/reset-password", person).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("type", "password", "value", "secret", "temporary", false)).retrieve().toBodilessEntity();
+        var user = admin().get().uri("/users/{id}", person).retrieve().body(new ParameterizedTypeReference<Map<String, Object>>() { });
+        user.put("requiredActions", List.of());
+        admin().put().uri("/users/{id}", person).contentType(MediaType.APPLICATION_JSON).body(user).retrieve().toBodilessEntity();
+    }
+
     private static Map<String, Object> inKeycloak(UUID organization) {
-        var http = RestClient.create("http://localhost:" + KEYCLOAK.getMappedPort(8080));
-        var json = new ParameterizedTypeReference<Map<String, Object>>() { };
-        var token = http.post().uri("/realms/utp/protocol/openid-connect/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body("grant_type=client_credentials&client_id=utp-backend&client_secret=utp-backend").retrieve().body(json);
-        return http.get().uri("/admin/realms/utp/organizations/{id}", organization)
-                .headers(headers -> headers.setBearerAuth((String) token.get("access_token"))).retrieve().body(json);
+        return admin().get().uri("/organizations/{id}", organization).retrieve().body(new ParameterizedTypeReference<>() { });
+    }
+
+    private static RestClient admin() {
+        var url = "http://localhost:" + KEYCLOAK.getMappedPort(8080);
+        var token = RestClient.create(url).post().uri("/realms/utp/protocol/openid-connect/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body("grant_type=client_credentials&client_id=utp-backend&client_secret=utp-backend").retrieve()
+                .body(new ParameterizedTypeReference<Map<String, Object>>() { });
+        return RestClient.builder().baseUrl(url + "/admin/realms/utp")
+                .defaultHeaders(headers -> headers.setBearerAuth((String) token.get("access_token"))).build();
     }
 }

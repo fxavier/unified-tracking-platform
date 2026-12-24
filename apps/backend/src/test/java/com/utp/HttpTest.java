@@ -127,6 +127,8 @@ abstract class HttpTest {
     void returnToThePresent() {
         clock.reset();
         identities.afterRename = () -> { };
+        identities.afterAdding = () -> { };
+        identities.down = false;
         TRACCAR.down = false;
         TRACCAR.failures.clear();
     }
@@ -141,12 +143,13 @@ abstract class HttpTest {
                 "name", "Organization " + UUID.randomUUID(),
                 "administrator", Map.of("email", email, "firstName", "Ana", "lastName", "Macuácua")))
                 .expectStatus().isCreated(), "$.id"));
-        return signIn(email, id);
+        return join(email, id);
     }
 
     Session signIn(String email, UUID organizationId) {
         var person = identities.byEmail(email).orElseThrow();
-        return new Session(organizationId, person.id(), token(person.id(), false, identities.memberships.get(person.id())));
+        identities.withoutPassword.remove(person.id());
+        return new Session(organizationId, person.id(), token(person.id(), false, identities.memberships.getOrDefault(person.id(), Set.of())));
     }
 
     RestTestClient.ResponseSpec asPlatformAdministrator(HttpMethod method, String path, Object body) {
@@ -157,7 +160,20 @@ abstract class HttpTest {
         var email = UUID.randomUUID() + "@example.com";
         post(admin, "/members", Map.of("email", email, "firstName", "Test", "lastName", role, "role", role,
                 "allEntities", allEntities)).expectStatus().isCreated();
-        return signIn(email, admin.organizationId());
+        return join(email, admin.organizationId());
+    }
+
+    /** Follows the invitation. */
+    Session join(String email, UUID organizationId) {
+        var before = signIn(email, organizationId);
+        asPerson(before, HttpMethod.POST, before).expectStatus().isNoContent();
+        // The token from before does not name the organization if the person had an account already.
+        return signIn(email, organizationId);
+    }
+
+    /** Accepts (POST) or refuses (DELETE) an invitation to an organization. */
+    RestTestClient.ResponseSpec asPerson(Session person, HttpMethod answer, Session organization) {
+        return send(answer, "/invitations/" + organization.organizationId(), null, headers -> headers.setBearerAuth(person.token()));
     }
 
     static final String TRACCAR_SECRET = "test-secret";

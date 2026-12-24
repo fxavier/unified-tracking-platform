@@ -1,6 +1,7 @@
 package com.utp.organization.internal;
 
 import java.io.Serializable;
+import java.time.Instant;
 import java.util.UUID;
 
 import com.utp.organization.Role;
@@ -11,7 +12,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.IdClass;
 import org.hibernate.annotations.DynamicUpdate;
 
-/** Updates only what has changed, so that of two requests at once neither undoes the other. */
+/** A member, or someone invited to become one. Updates only what has changed, so that of two requests at once neither undoes the other. */
 @Entity
 @DynamicUpdate
 @IdClass(Member.Key.class)
@@ -28,6 +29,12 @@ class Member {
     private Role role;
     private boolean allEntities;
     private Boolean alertEmails;
+    // Set until the person has accepted. Their identifier must not reach the administrator before that.
+    private UUID invitedPersonId;
+    private String invitedEmail;
+    private String invitedName;
+    private Instant invitedUntil;
+    private boolean newAccount;
 
     protected Member() {
     }
@@ -44,6 +51,16 @@ class Member {
         var chosen = role != Role.ADMIN && allEntities;
         role = newRole == null ? role : newRole;
         allEntities = role == Role.ADMIN || (newAllEntities == null ? chosen : newAllEntities);
+    }
+
+    void invite(Invitations.Invitation invitation, Instant until) {
+        role = invitation.role();
+        allEntities = invitation.allEntities();
+        invitedPersonId = invitation.personId();
+        invitedEmail = invitation.email();
+        invitedName = invitation.name();
+        invitedUntil = until;
+        newAccount |= invitation.newAccount();
     }
 
     void setAlertEmails(boolean wanted) {
@@ -64,5 +81,30 @@ class Member {
 
     boolean isAllEntities() {
         return allEntities;
+    }
+
+    boolean isInvited() {
+        return invitedUntil != null;
+    }
+
+    UUID getInvitedPersonId() {
+        return invitedPersonId;
+    }
+
+    String getInvitedEmail() {
+        return invitedEmail;
+    }
+
+    String getInvitedName() {
+        return invitedName;
+    }
+
+    /** Null for a member. */
+    Instant getInvitedUntil() {
+        return invitedUntil;
+    }
+
+    boolean isNewAccount() {
+        return newAccount;
     }
 }

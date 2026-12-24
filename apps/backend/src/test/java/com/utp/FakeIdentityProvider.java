@@ -19,6 +19,13 @@ class FakeIdentityProvider implements IdentityProvider {
     final Map<UUID, Person> people = new HashMap<>();
     final Map<UUID, Set<UUID>> memberships = new HashMap<>();
     final Set<UUID> withSecondFactor = new HashSet<>();
+    final Set<UUID> withoutPassword = new HashSet<>();
+    /** Where the link to set a password leads afterwards, for each person who was sent one. */
+    final Map<UUID, String> passwordLinks = new HashMap<>();
+    /** Keycloak or its mail server is down when people are looked up, created or sent a link. */
+    volatile boolean down;
+    /** What happens just after someone was added to an organization. */
+    volatile Runnable afterAdding = () -> { };
     /** What happens between a rename in Keycloak and its answer. */
     volatile Runnable afterRename = () -> { };
 
@@ -51,11 +58,37 @@ class FakeIdentityProvider implements IdentityProvider {
     }
 
     @Override
-    public synchronized UUID addToOrganization(UUID organizationId, String email, String firstName, String lastName) {
-        var person = byEmail(email).orElseGet(() -> new Person(UUID.randomUUID(), email, firstName + " " + lastName));
+    public synchronized Account account(String email, String firstName, String lastName) {
+        requireUp();
+        var existing = byEmail(email);
+        if (existing.isPresent()) {
+            return new Account(existing.get().id(), false, withoutPassword.contains(existing.get().id()));
+        }
+        var person = new Person(UUID.randomUUID(), email, firstName + " " + lastName);
         people.put(person.id(), person);
-        memberships.computeIfAbsent(person.id(), id -> new HashSet<>()).add(organizationId);
-        return person.id();
+        withoutPassword.add(person.id());
+        return new Account(person.id(), true, true);
+    }
+
+    @Override
+    public synchronized void sendPasswordLink(UUID userId, String continueTo) {
+        requireUp();
+        passwordLinks.put(userId, continueTo);
+    }
+
+    @Override
+    public void addToOrganization(UUID organizationId, UUID userId) {
+        requireUp();
+        synchronized (this) {
+            memberships.computeIfAbsent(userId, id -> new HashSet<>()).add(organizationId);
+        }
+        afterAdding.run();
+    }
+
+    private void requireUp() {
+        if (down) {
+            throw new IllegalStateException("Keycloak is down");
+        }
     }
 
     @Override
@@ -80,6 +113,6 @@ class FakeIdentityProvider implements IdentityProvider {
     }
 
     synchronized Optional<Person> byEmail(String email) {
-        return people.values().stream().filter(person -> person.email().equals(email)).findFirst();
+        return people.values().stream().filter(person -> person.email().equalsIgnoreCase(email)).findFirst();
     }
 }
