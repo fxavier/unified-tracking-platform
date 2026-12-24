@@ -15,6 +15,7 @@ type AuditEvent = {
   purpose: string | null
   occurredAt: string
   staffName: string | null
+  memberName: string | null
 }
 
 export const actions: Record<string, string> = {
@@ -60,11 +61,16 @@ export const actions: Record<string, string> = {
 export function AuditPage() {
   const api = useApi()
   const { id, timeZone } = useOrganization()
-  // Someone who left, or something deleted, has no name any more and shows as its identifier.
+  // Members under the name they have now. Something deleted has no name any more and shows as its identifier.
   const names = new Map([
     ...(useMembers().data ?? []).map(({ userId, name }) => [userId, name] as const),
     ...(useEntities().data ?? []).map(({ id, name }) => [id, name] as const),
   ])
+  const person = ({ actorId, staffName, memberName }: AuditEvent) =>
+    staffName
+      ? `${staffName} (UTP)`
+      : // Someone who has left is not among the members, and one whose account was deleted has an empty name there.
+        actorId && (names.get(actorId) || memberName || `Nome desconhecido (${actorId})`)
   const events = useInfiniteQuery({
     queryKey: [id, 'audit'],
     queryFn: ({ pageParam }) => api<Page<AuditEvent>>(`/audit-events${pageParam ? `?cursor=${pageParam}` : ''}`),
@@ -79,7 +85,7 @@ export function AuditPage() {
             <tr key={event.id}>
               <td>{formatTime(event.occurredAt, timeZone)}</td>
               <td>{actions[event.action] ?? event.action}</td>
-              <td>{event.staffName ? `${event.staffName} (UTP)` : event.actorId && (names.get(event.actorId) ?? event.actorId)}</td>
+              <td>{person(event)}</td>
               <td>{event.entityId && (names.get(event.entityId) ?? event.entityId)}</td>
               <td>{event.from && event.to && `${formatTime(event.from, timeZone)} a ${formatTime(event.to, timeZone)}`}</td>
               <td>{event.purpose && purposes[event.purpose]}</td>
