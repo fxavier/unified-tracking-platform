@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import com.utp.audit.Audit;
 import com.utp.organization.CurrentMember;
+import com.utp.organization.Organizations;
 import com.utp.organization.Tenant;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -27,12 +28,14 @@ class TenantFilter extends OncePerRequestFilter {
     static final String HEADER = "X-Organization-Id";
 
     private final OrganizationService organizations;
+    private final Organizations members;
     private final SupportAccess support;
     private final Audit audit;
     private final HandlerExceptionResolver errors;
 
-    TenantFilter(OrganizationService organizations, SupportAccess support, Audit audit, HandlerExceptionResolver errors) {
+    TenantFilter(OrganizationService organizations, Organizations members, SupportAccess support, Audit audit, HandlerExceptionResolver errors) {
         this.organizations = organizations;
+        this.members = members;
         this.support = support;
         this.audit = audit;
         this.errors = errors;
@@ -91,8 +94,7 @@ class TenantFilter extends OncePerRequestFilter {
     }
 
     private CurrentMember member(UUID organizationId, UUID userId) {
-        var member = organizations.membership(organizationId, userId)
-                .map(membership -> new CurrentMember(userId, membership.role().permissions(), membership.allEntities()))
+        var member = Tenant.callAs(organizationId, () -> members.member(userId))
                 .orElseThrow(TenantFilter::notAMember);
         requireNotSuspended(organizationId);
         return member;
