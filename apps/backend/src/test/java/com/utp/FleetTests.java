@@ -99,4 +99,19 @@ class FleetTests extends HttpTest {
         assign(ana, first, van, "2026-02-01T00:00:00Z").expectStatus().isCreated();
         post(ana, "/sources/" + first + "/assignments/" + assignment + "/end", Map.of()).expectStatus().isEqualTo(409);
     }
+
+    @Test
+    void anEndSetForLaterStillAllowsEndingRevokingAndArchivingNow() {
+        var admin = newOrganization();
+        var later = clock.instant().plus(java.time.Duration.ofDays(7)).toString();
+        for (var action : List.of("end", "revoke", "archive")) {
+            var truck = trackedVehicle(admin);
+            var assignments = "/sources/" + truck.sourceId() + "/assignments";
+            var end = assignments + "/" + read(get(admin, assignments), "$[0].id") + "/end";
+            post(admin, end, Map.of("to", later)).expectStatus().isNoContent();
+            post(admin, action.equals("end") ? end : action.equals("revoke") ? "/sources/" + truck.sourceId() + "/revoke"
+                    : "/entities/" + truck.entityId() + "/archive", action.equals("end") ? Map.of() : null).expectStatus().is2xxSuccessful();
+            assertThat(java.time.Instant.parse(read(get(admin, assignments), "$[0].to"))).as(action).isBefore(clock.instant().plusSeconds(5));
+        }
+    }
 }

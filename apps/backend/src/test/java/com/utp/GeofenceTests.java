@@ -161,7 +161,16 @@ class GeofenceTests extends HttpTest {
 
         // A limited manager can neither link what they cannot see nor unlink it by accident.
         post(manager, "/geofences", geofenceBody("Outra", hidden)).expectStatus().isNotFound();
+        // Nor change or delete it, because that would also affect what they cannot see.
+        var changed = geofenceBody("Depósito", visible);
+        changed.put("active", false);
+        send(manager, HttpMethod.PUT, "/geofences/" + id, changed).expectStatus().isForbidden();
+        send(manager, HttpMethod.DELETE, "/geofences/" + id, null).expectStatus().isForbidden();
+        assertThat(HttpTest.<Boolean>read(get(admin, "/geofences"), "$[0].active")).isTrue();
         put(manager, id, geofenceBody("Depósito", null));
+        String own = read(post(manager, "/geofences", geofenceBody("Minha", visible)).expectStatus().isCreated(), "$.id");
+        put(manager, own, geofenceBody("Minha 2", visible));
+        send(manager, HttpMethod.DELETE, "/geofences/" + own, null).expectStatus().isNoContent();
         assertThat(HttpTest.<List<String>>read(get(admin, "/geofences"), "$[0].entityIds")).containsExactly(hidden.entityId());
 
         post(member(admin, "OPERATOR", true), "/geofences", geofenceBody("X", null)).expectStatus().isForbidden();

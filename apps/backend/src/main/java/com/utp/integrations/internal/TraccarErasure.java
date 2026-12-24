@@ -1,5 +1,6 @@
 package com.utp.integrations.internal;
 
+import java.time.Duration;
 import java.util.Map;
 
 import com.utp.audit.Erasures;
@@ -47,6 +48,11 @@ class TraccarErasure {
         if (device != null) {
             // Traccar includes the end, which in UTP already belongs to whatever carried the tracker next.
             traccar.deletePositions(device, period.from(), period.to().minusMillis(1));
+            // A clock that runs ahead puts what was received in the period after it. Traccar refuses more than a day.
+            traccar.positions(device, period.to(), period.to().plus(Duration.ofDays(1))).stream()
+                    .filter(position -> !position.serverTime().toInstant().isBefore(period.from())
+                            && position.serverTime().toInstant().isBefore(period.to()))
+                    .forEach(position -> traccar.deletePosition(position.id()));
         }
         erasures.erasedInProvider(period);
     }

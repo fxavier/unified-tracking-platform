@@ -134,7 +134,29 @@ class ReconciliationTests extends HttpTest {
         String tracker = read(post(next, "/sources", Map.of("externalId", truck.imei())).expectStatus().isCreated(), "$.id");
         assign(next, tracker, other, now.minus(Duration.ofDays(1)).toString()).expectStatus().isCreated();
         reconcile();
-        assertThat(recordedTimes(next, new Tracked(other, tracker, truck.imei()))).isEmpty();
+        var theirs = new Tracked(other, tracker, truck.imei());
+        assertThat(recordedTimes(next, theirs)).isEmpty();
+
+        // Nor when the tracker, or Traccar trying again, delivers it only now.
+        report(theirs, now.minusSeconds(500), -25.91, 32.6);
+        assertThat(recordedTimes(next, theirs)).isEmpty();
+        assertThat(HttpTest.<List<?>>read(get(next, "/tracking/quarantine"), "$")).isEmpty();
+        report(theirs, Instant.now().plusSeconds(1), -25.91, 32.6);
+        assertThat(HttpTest.<List<?>>read(get(next, "/tracking/latest"), "$.positions")).hasSize(1);
+        post(previous, "/sources", Map.of("externalId", truck.imei())).expectStatus().isEqualTo(409);
+    }
+
+    @Test
+    void revokingATrackerDoesNotLoseWhatItSentBefore() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        TRACCAR.received(truck.imei(), now.minusSeconds(600), Instant.now(), -25.91, 32.6);
+        post(admin, "/sources/" + truck.sourceId() + "/revoke", null).expectStatus().isNoContent();
+        TRACCAR.received(truck.imei(), Instant.now().plusSeconds(1), Instant.now().plusSeconds(1), -25.92, 32.6);
+        clock.advance(Duration.ofSeconds(5));
+        reconcile();
+        assertThat(recordedTimes(admin, truck)).containsExactly(now.minusSeconds(600));
+        assertThat(HttpTest.<List<?>>read(get(admin, "/tracking/quarantine"), "$")).isEmpty();
     }
 
     @Test

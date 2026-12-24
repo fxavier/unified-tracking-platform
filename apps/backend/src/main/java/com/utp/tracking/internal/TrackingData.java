@@ -1,6 +1,8 @@
 package com.utp.tracking.internal;
 
 import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import com.utp.audit.EntityDataHolder;
@@ -54,6 +56,25 @@ class TrackingData implements EntityDataHolder, EntityInUse {
 
     @Override
     public boolean hasData(UUID entityId) {
+        // A position being stored right now counts as well.
+        locks.entity(entityId);
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM position WHERE entity_id = ?)").param(entityId).query(Boolean.class).single();
+    }
+
+    // ponytail: sorts all that these trackers reported in the period, seconds for a year. Look only outside the assignments if it gets slow.
+    @Override
+    public List<StoredPeriod> storedPeriods(UUID entityId, Instant from, Instant to) {
+        return jdbc.sql("""
+                        SELECT source_id, min(recorded_at) AS "from", least(max(recorded_at) + interval '1 millisecond', :to) AS "to"
+                        FROM (SELECT source_id, entity_id, recorded_at,
+                                     row_number() OVER (PARTITION BY source_id ORDER BY recorded_at, event_id)
+                                     - row_number() OVER (PARTITION BY source_id, entity_id ORDER BY recorded_at, event_id) AS stretch
+                              FROM position
+                              WHERE recorded_at >= :from AND recorded_at < :to AND source_id IN (
+                                  SELECT source_id FROM position WHERE entity_id = :entity AND recorded_at >= :from AND recorded_at < :to)) p
+                        WHERE entity_id = :entity GROUP BY source_id, stretch
+                        """)
+                .param("entity", entityId).param("from", Timestamp.from(from)).param("to", Timestamp.from(to))
+                .query(StoredPeriod.class).list();
     }
 }

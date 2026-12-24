@@ -48,6 +48,10 @@ class TraccarClient {
                 .retrieve().body(TraccarMessage.Position[].class));
     }
 
+    void deletePosition(long id) {
+        http.delete().uri("/positions/{id}", id).retrieve().toBodilessEntity();
+    }
+
     /** Both ends are included. */
     void deletePositions(long device, Instant from, Instant to) {
         http.delete().uri("/positions?deviceId={device}&from={from}&to={to}", device, from, to).retrieve().toBodilessEntity();

@@ -24,7 +24,7 @@ class FakeTraccar {
 
     static final String TOKEN = "test-token";
 
-    record Position(String imei, Instant fixTime, Instant serverTime, double latitude, double longitude) {
+    record Position(long id, String imei, Instant fixTime, Instant serverTime, double latitude, double longitude) {
     }
 
     enum Failure {
@@ -34,6 +34,7 @@ class FakeTraccar {
     volatile boolean down;
     /** Trackers whose positions cannot be read, and how that fails. */
     final Map<String, Failure> failures = new ConcurrentHashMap<>();
+    private long lastId = 4710;
     private final List<String> devices = new ArrayList<>();
     private final List<Position> positions = new ArrayList<>();
     private final JsonMapper json = new JsonMapper();
@@ -57,7 +58,7 @@ class FakeTraccar {
     /** Traccar received this from the tracker but has not forwarded it. */
     synchronized void received(String imei, Instant fixTime, Instant serverTime, double latitude, double longitude) {
         register(imei);
-        positions.add(new Position(imei, fixTime, serverTime, latitude, longitude));
+        positions.add(new Position(++lastId, imei, fixTime, serverTime, latitude, longitude));
     }
 
     synchronized void register(String imei) {
@@ -117,6 +118,9 @@ class FakeTraccar {
         } else if (request.equals("DELETE /api/positions")) {
             positions.removeAll(matching(exchange));
             respond(exchange, 204, null);
+        } else if (request.startsWith("DELETE /api/positions/")) {
+            var id = Long.parseLong(request.substring(request.lastIndexOf('/') + 1));
+            respond(exchange, positions.removeIf(position -> position.id() == id) ? 204 : 404, null);
         } else {
             respond(exchange, 404, null);
         }
@@ -142,7 +146,7 @@ class FakeTraccar {
 
     private static Map<String, Object> toJson(Position position) {
         // The same values as HttpTest.report sends, because one position must be recognized however it arrives.
-        var fields = new HashMap<String, Object>(Map.of("id", 4711, "fixTime", position.fixTime().toString(),
+        var fields = new HashMap<String, Object>(Map.of("id", position.id(), "fixTime", position.fixTime().toString(),
                 "serverTime", position.serverTime().toString(), "valid", true, "latitude", position.latitude(),
                 "longitude", position.longitude(), "altitude", 10.0, "speed", 20.0, "course", 90.0, "accuracy", 8.0));
         fields.put("attributes", Map.of("ignition", true, "batteryLevel", 77.0, "distance", 12.5));

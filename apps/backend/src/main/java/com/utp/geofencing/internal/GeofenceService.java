@@ -86,6 +86,7 @@ class GeofenceService {
 
     public void update(UUID id, GeofenceDetails details) {
         lock(id);
+        var before = withoutLinks(id);
         var shape = shapeOf(details);
         // Where an entity stood relative to the old shape, or before a pause, says nothing about a crossing now.
         jdbc.sql("""
@@ -107,12 +108,18 @@ class GeofenceService {
                 .param("id", id).param("name", details.name().strip()).param("active", details.active())
                 .param("center", shape.center()).param("radius", shape.radius()).param("area", shape.area()).update();
         setAlerts(id, details);
+        if (!before.equals(withoutLinks(id))) {
+            requireNoneHidden("geofence_entity", id);
+        }
         link(id, details.entityIds());
         record("GEOFENCE_UPDATED", id);
     }
 
     public void delete(UUID id) {
         lock(id);
+        requireNoneHidden("geofence_entity", id);
+        // These go with the geofence.
+        requireNoneHidden("crossing", id);
         jdbc.sql("DELETE FROM geofence WHERE id = ?").param(id).update();
         record("GEOFENCE_DELETED", id);
     }
@@ -123,6 +130,19 @@ class GeofenceService {
                 .query(UUID.class).list();
         if (jdbc.sql("SELECT id FROM geofence WHERE id = ? FOR UPDATE").param(id).query(UUID.class).optional().isEmpty()) {
             throw new NotFoundException(id);
+        }
+    }
+
+    private GeofenceView withoutLinks(UUID id) {
+        var g = all().stream().filter(geofence -> geofence.id().equals(id)).findFirst().orElseThrow();
+        return new GeofenceView(g.id(), g.name(), g.circle(), g.polygon(), g.active(), Set.of(), g.alertOnEntry(), g.alertOnExit(), g.activeHours());
+    }
+
+    /** What a member changes must not affect entities that they cannot see. */
+    private void requireNoneHidden(String table, UUID id) {
+        if (jdbc.sql("SELECT EXISTS (SELECT 1 FROM " + table + " WHERE geofence_id = ? AND entity_id <> ALL(?))")
+                .params(id, access.visible().toArray(UUID[]::new)).query(Boolean.class).single()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This geofence also concerns entities you cannot see");
         }
     }
 

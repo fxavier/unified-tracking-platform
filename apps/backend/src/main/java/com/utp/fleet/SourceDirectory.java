@@ -15,7 +15,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class SourceDirectory {
 
-    public record Source(UUID organizationId, UUID sourceId) {
+    /**
+     * @param revokedAt null while in use
+     * @param availableFrom null unless another organization had it before
+     */
+    public record Source(UUID organizationId, UUID sourceId, Instant revokedAt, Instant availableFrom) {
+
+        /** What it recorded before belongs to another organization, and what it records after being revoked to nobody. */
+        public boolean owns(Instant recordedAt) {
+            return (availableFrom == null || !recordedAt.isBefore(availableFrom)) && (revokedAt == null || recordedAt.isBefore(revokedAt));
+        }
     }
 
     private final JdbcClient jdbc;
@@ -26,13 +35,13 @@ public class SourceDirectory {
 
     /** The only lookup that works before the organization is known. */
     public Optional<Source> find(String provider, String externalId) {
-        return jdbc.sql("SELECT organization_id, source_id FROM source_directory WHERE provider = ? AND external_id = ?")
+        return jdbc.sql("SELECT organization_id, source_id, revoked_at, available_from FROM source_directory WHERE provider = ? AND external_id = ?")
                 .params(provider, externalId).query(Source.class).optional();
     }
 
-    /** Every registered identifier of a provider, whichever organization it belongs to. */
+    /** Every identifier of a provider that is in use, whichever organization it belongs to. */
     public List<String> externalIds(String provider) {
-        return jdbc.sql("SELECT external_id FROM source_directory WHERE provider = ?").param(provider).query(String.class).list();
+        return jdbc.sql("SELECT external_id FROM source_directory WHERE provider = ? AND revoked_at IS NULL").param(provider).query(String.class).list();
     }
 
     /** @param lastReportedAt null when it has never reported */

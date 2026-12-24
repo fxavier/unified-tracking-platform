@@ -13,6 +13,7 @@ import com.utp.organization.Organizations;
 import com.utp.organization.Tenant;
 import com.utp.tracking.HistoryRequests;
 import com.utp.tracking.PositionHistory;
+import com.utp.tracking.TrackingLocks;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -73,14 +74,16 @@ class ReportController {
     private final Organizations organizations;
     private final EntitySettings entities;
     private final ExportEmail email;
+    private final TrackingLocks locks;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
     ReportController(HistoryRequests requests, PositionHistory history, ExportService exports, TripRules rules,
-            Organizations organizations, EntitySettings entities, ExportEmail email, TransactionTemplate transaction, Clock clock) {
+            Organizations organizations, EntitySettings entities, ExportEmail email, TrackingLocks locks, TransactionTemplate transaction, Clock clock) {
         this.organizations = organizations;
         this.entities = entities;
         this.email = email;
+        this.locks = locks;
         this.transaction = transaction;
         this.requests = requests;
         this.history = history;
@@ -129,6 +132,8 @@ class ReportController {
     }
 
     private ExportService.Link save(Kind kind, UUID entityId, Instant from, Instant to, Duration linkLasts) {
+        // An erasure either sees this file or has already taken what would be in it.
+        locks.entity(entityId);
         var csv = kind == Kind.TRIPS ? exports.trips(trips(entityId, from, to)) : exports.positions(history.between(entityId, from, to));
         return exports.save(entityId, from, to, kind.fileName, csv, linkLasts);
     }

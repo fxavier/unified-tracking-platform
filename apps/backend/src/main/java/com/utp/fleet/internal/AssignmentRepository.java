@@ -56,13 +56,13 @@ class AssignmentRepository {
                 .params(id, Tenant.id(), sourceId, entityId, Timestamp.from(from)).update();
     }
 
-    /** @return false when there is no such open assignment that started before {@code to} */
-    boolean end(UUID id, Instant to) {
+    /** @return false when there is no such assignment that started before {@code to} and has not ended yet */
+    boolean end(UUID id, Instant to, Instant now) {
         return jdbc.sql("""
                         UPDATE source_assignment SET valid_during = tstzrange(lower(valid_during), :to)
-                        WHERE id = :id AND upper_inf(valid_during) AND lower(valid_during) < :to
+                        WHERE id = :id AND (upper_inf(valid_during) OR upper(valid_during) > :now) AND lower(valid_during) < :to
                         """)
-                .param("id", id).param("to", Timestamp.from(to)).update() == 1;
+                .param("id", id).param("to", Timestamp.from(to)).param("now", Timestamp.from(now)).update() == 1;
     }
 
     void endCurrentOfEntity(UUID entityId, Instant now) {
@@ -78,7 +78,7 @@ class AssignmentRepository {
         jdbc.sql("DELETE FROM source_assignment WHERE " + column + " = ? AND lower(valid_during) >= ?")
                 .params(id, Timestamp.from(now)).update();
         jdbc.sql("UPDATE source_assignment SET valid_during = tstzrange(lower(valid_during), :now) WHERE " + column
-                        + " = :id AND upper_inf(valid_during)")
+                        + " = :id AND (upper_inf(valid_during) OR upper(valid_during) > :now)")
                 .param("id", id).param("now", Timestamp.from(now)).update();
     }
 }

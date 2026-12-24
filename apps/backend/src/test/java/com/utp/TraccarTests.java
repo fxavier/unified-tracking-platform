@@ -5,9 +5,11 @@ import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -62,8 +64,16 @@ class TraccarTests extends HttpTest {
             assertThat(recorded(admin, truck, daysAgo)).containsExactly(daysAgo.toString());
         });
 
+        // Its clock runs ahead.
+        var fast = now.plus(Duration.ofHours(3));
+        assertThat(send(truck, fast)).isEqualTo(HttpStatus.OK);
+        // Traccar keeps nothing from more than a day ahead, so TraccarErasure need not look there.
+        send(truck, now.plus(Duration.ofDays(2)));
+        assertThat(send(truck, fast.plusSeconds(1))).isEqualTo(HttpStatus.OK);
+        await().untilAsserted(() -> assertThat(inTraccar(truck)).containsExactly(daysAgo, now, fast, fast.plusSeconds(1)));
         post(admin, "/entities/" + truck.entityId() + "/erasure", java.util.Map.of()).expectStatus().isAccepted();
         runJob("TraccarErasure.erase");
+        assertThat(inTraccar(truck)).isEmpty();
         assertThat(HttpTest.<Object>read(get(admin, "/erasures"), "$[0].completedAt")).isNotNull();
         runJob("TraccarSync.reconcile");
         assertThat(recorded(admin, truck, now)).isEmpty();
@@ -74,6 +84,16 @@ class TraccarTests extends HttpTest {
         return RestClient.create("http://localhost:" + REAL.getMappedPort(5055)).get()
                 .uri("/?id={id}&timestamp={at}&lat=-25.9&lon=32.6&speed=20&accuracy=8", tracked.imei(), at.getEpochSecond())
                 .exchange((request, response) -> response.getStatusCode());
+    }
+
+    private List<Instant> inTraccar(Tracked tracked) {
+        var traccar = RestClient.builder().baseUrl("http://localhost:" + REAL.getMappedPort(8082) + "/api")
+                .defaultHeaders(headers -> headers.setBearerAuth("utp-traccar-service-token")).build();
+        var device = JsonPath.<List<Integer>>read(traccar.get().uri("/devices?all=true").retrieve().body(String.class),
+                "$[?(@.uniqueId == '" + tracked.imei() + "')].id").getFirst();
+        return JsonPath.<List<String>>read(traccar.get().uri("/positions?deviceId={id}&from={from}&to={to}", device,
+                Instant.now().minus(Duration.ofDays(20)), Instant.now().plus(Duration.ofDays(20))).retrieve().body(String.class), "$[*].fixTime")
+                .stream().map(time -> OffsetDateTime.parse(time).toInstant()).toList();
     }
 
     private List<String> recorded(Session session, Tracked tracked, Instant at) {

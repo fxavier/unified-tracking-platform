@@ -65,12 +65,13 @@ public class PositionIngestion {
                 .collect(Collectors.groupingBy(position -> List.of(position.provider(), position.externalId())));
         for (var batch : batches.entrySet()) {
             var source = sources.find(batch.getKey().getFirst(), batch.getKey().getLast());
-            if (source.isPresent()) {
+            var owned = batch.getValue().stream()
+                    .filter(position -> source.isPresent() && source.get().owns(position.recordedAt())).toList();
+            // Nothing about the others is kept, because they belong to nobody, or to an organization that had the tracker before.
+            unknown.increment(batch.getValue().size() - owned.size());
+            if (!owned.isEmpty()) {
                 stored += Tenant.callAs(source.get().organizationId(), () ->
-                        transaction.execute(status -> store(source.get().sourceId(), batch.getKey().getLast(), batch.getValue())));
-            } else {
-                // Nothing about it is kept, because it belongs to nobody.
-                unknown.increment(batch.getValue().size());
+                        transaction.execute(status -> store(source.get().sourceId(), batch.getKey().getLast(), owned)));
             }
         }
         return stored;

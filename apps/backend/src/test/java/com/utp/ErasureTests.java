@@ -1,22 +1,41 @@
 package com.utp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
+import com.utp.tracking.TrackingLocks;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.web.servlet.client.RestTestClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class ErasureTests extends HttpTest {
 
     private final Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    final JdbcClient owner = JdbcClient.create(new DriverManagerDataSource(
+            POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()));
+    @Autowired
+    TrackingLocks locks;
+    @Autowired
+    TransactionTemplate transactions;
 
     @Test
     void everythingAboutThePeriodIsGoneAndTheRestStays() {
@@ -121,6 +140,82 @@ class ErasureTests extends HttpTest {
         assertThat(positions(admin, first)).isEmpty();
         assertThat(positions(admin, second)).containsExactly(moved, moved.plusSeconds(60));
         assertThat(TRACCAR.positionsOf(imei)).containsExactly(moved, moved.plusSeconds(60));
+    }
+
+    @Test
+    void whatWasStoredBeforeAnAssignmentWasEndedInThePastIsErasedToo() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        var next = vehicle(admin, "NEXT");
+        for (var time : List.of(now.minusSeconds(7200), now.minusSeconds(3600), now.minusSeconds(1800))) {
+            report(truck, time, -25.9, 32.6);
+            TRACCAR.received(truck.imei(), time, time, -25.9, 32.6);
+        }
+        String assignment = read(get(admin, "/sources/" + truck.sourceId() + "/assignments"), "$[0].id");
+        post(admin, "/sources/" + truck.sourceId() + "/assignments/" + assignment + "/end",
+                Map.of("to", now.minusSeconds(5400).toString())).expectStatus().isNoContent();
+        assign(admin, truck.sourceId(), next, now.minusSeconds(5400).toString()).expectStatus().isCreated();
+        report(truck, now.minusSeconds(60), -25.9, 32.6);
+        TRACCAR.received(truck.imei(), now.minusSeconds(60), now.minusSeconds(60), -25.9, 32.6);
+
+        erase(admin, truck, null, null).expectStatus().isAccepted();
+        runJob("TraccarErasure.erase");
+        assertThat(TRACCAR.positionsOf(truck.imei())).containsExactly(now.minusSeconds(60));
+        report(truck, now.minusSeconds(3600), -25.9, 32.6);
+        assertThat(positions(admin, truck.entityId())).isEmpty();
+        assertThat(positions(admin, next)).containsExactly(now.minusSeconds(60));
+        assertThat(quarantined(admin)).isZero();
+    }
+
+    @Test
+    void whatATrackerWithAFastClockSentIsErasedFromTraccarToo() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        TRACCAR.received(truck.imei(), now.plusSeconds(3 * 3600), now.minusSeconds(600), -25.9, 32.6);
+        erase(admin, truck, null, null).expectStatus().isAccepted();
+        TRACCAR.received(truck.imei(), now.plusSeconds(3600), now.plusSeconds(3600), -25.9, 32.6);
+        runJob("TraccarErasure.erase");
+        assertThat(completedAt(admin)).isNotNull();
+        assertThat(TRACCAR.positionsOf(truck.imei())).containsExactly(now.plusSeconds(3600));
+    }
+
+    /** Holding the lock stands for an erasure, or a position being stored, that has not committed yet. */
+    @Test
+    void exportsAndDeletionsWaitForWhatIsHappeningToTheEntity() throws Exception {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var waiting = new ArrayList<Future<?>>();
+            transactions.executeWithoutResult(status -> {
+                locks.entity(UUID.fromString(truck.entityId()));
+                waiting.add(threads.submit(() -> export(admin, truck, daysAgo(1))));
+                waiting.add(threads.submit(() -> send(admin, HttpMethod.DELETE, "/entities/" + truck.entityId(), null).expectStatus().isNoContent()));
+                assertThatThrownBy(() -> waiting.get(0).get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                assertThatThrownBy(() -> waiting.get(1).get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            });
+            waiting.get(1).get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void anEndHandledAfterTheErasureDoesNotComeBack() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        report(truck.imei(), daysAgo(2), -25.9, 32.6, Map.of("attributes", Map.of("batteryLevel", 5)));
+        assertThat(alerts(admin)).hasSize(1);
+        owner.sql("REVOKE UPDATE ON alert FROM utp_app").update();
+        try {
+            report(truck.imei(), daysAgo(1), -25.9, 32.6, Map.of("attributes", Map.of("batteryLevel", 90)));
+        } finally {
+            owner.sql("GRANT UPDATE ON alert TO utp_app").update();
+        }
+        assertThat(alerts(admin).getFirst().get("endedAt")).isNull();
+        erase(admin, truck, daysAgo(1), null).expectStatus().isAccepted();
+        clock.advance(Duration.ofMinutes(2));
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            runJob("EventRetries.retry");
+            assertThat(alerts(admin)).isEmpty();
+        });
     }
 
     @Test

@@ -97,7 +97,7 @@ class TraccarSync {
 
     private void reconcile(String uniqueId, long device, Instant from, Instant to, Instant receivedSince) {
         var source = sources.find(PROVIDER, uniqueId);
-        if (source.isEmpty()) {
+        if (source.isEmpty() || source.get().revokedAt() != null && source.get().revokedAt().isBefore(from)) {
             return;
         }
         var registered = Tenant.callAs(source.get().organizationId(), () -> sources.registeredAt(source.get().sourceId()));

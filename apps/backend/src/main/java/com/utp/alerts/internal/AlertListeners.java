@@ -10,6 +10,7 @@ import com.utp.geofencing.Crossings;
 import com.utp.organization.Organizations;
 import com.utp.organization.Tenant;
 import com.utp.tracking.ConditionChanged;
+import com.utp.tracking.TrackingLocks;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -28,11 +29,13 @@ class AlertListeners {
     private final Organizations organizations;
     private final JdbcClient jdbc;
     private final Erasures erasures;
+    private final TrackingLocks locks;
     private final TransactionTemplate newTransaction;
     private final Clock clock;
 
     AlertListeners(Crossings crossings, Organizations organizations, JdbcClient jdbc, PlatformTransactionManager transactions,
-            Erasures erasures, Clock clock) {
+            Erasures erasures, TrackingLocks locks, Clock clock) {
+        this.locks = locks;
         this.erasures = erasures;
         this.clock = clock;
         this.crossings = crossings;
@@ -52,8 +55,12 @@ class AlertListeners {
     @TransactionalEventListener
     void on(ConditionChanged event) {
         Tenant.runAs(event.organizationId(), () -> newTransaction.executeWithoutResult(status -> {
-            // A delayed event must not bring back what has been erased since.
-            if (erasures.ofEntity(event.entityId()).test(event.startedAt())) {
+            // A delayed event must not bring back what has been erased since, and an erasure under way has to see the alert.
+            locks.entity(event.entityId());
+            var erased = erasures.ofEntity(event.entityId());
+            if (erased.test(event.startedAt()) || event.endedAt() != null && erased.test(event.endedAt())) {
+                // It ended in the erased period, but the erasure could not know that yet.
+                jdbc.sql("DELETE FROM alert WHERE id = ?").param(event.conditionId()).update();
                 return;
             }
             if (organizations.suspensions().silence(event.startedAt())) {
