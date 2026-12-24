@@ -69,7 +69,22 @@ class KeycloakIdentityProvider implements IdentityProvider {
             return createdId(admin().post().uri("/organizations").contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("name", name, "alias", alias, "enabled", true)).retrieve().toBodilessEntity());
         } catch (HttpClientErrorException.Conflict e) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "An organization with this name already exists");
+            throw nameTaken();
+        }
+    }
+
+    @Override
+    public void renameOrganization(UUID organizationId, String name) {
+        var admin = admin();
+        // Keycloak replaces the whole organization and refuses another alias, so send back everything it returned.
+        var organization = admin.get().uri("/organizations/{id}", organizationId).retrieve()
+                .body(new ParameterizedTypeReference<Map<String, Object>>() { });
+        organization.put("name", name);
+        try {
+            admin.put().uri("/organizations/{id}", organizationId).contentType(MediaType.APPLICATION_JSON).body(organization)
+                    .retrieve().toBodilessEntity();
+        } catch (HttpClientErrorException.Conflict e) {
+            throw nameTaken();
         }
     }
 
@@ -154,6 +169,10 @@ class KeycloakIdentityProvider implements IdentityProvider {
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED).body(form).retrieve().body(Token.class);
         return http.mutate().baseUrl(url + "/admin/realms/" + realm)
                 .defaultHeaders(headers -> headers.setBearerAuth(token.access_token())).build();
+    }
+
+    private static ResponseStatusException nameTaken() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "An organization with this name already exists");
     }
 
     private static UUID createdId(ResponseEntity<Void> response) {

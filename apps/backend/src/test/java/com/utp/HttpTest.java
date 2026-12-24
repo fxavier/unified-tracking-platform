@@ -126,6 +126,7 @@ abstract class HttpTest {
     @AfterEach
     void returnToThePresent() {
         clock.reset();
+        identities.afterRename = () -> { };
         TRACCAR.down = false;
         TRACCAR.failures.clear();
     }
