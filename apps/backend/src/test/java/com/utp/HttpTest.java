@@ -1,17 +1,43 @@
 package com.utp;
 
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+import com.jayway.jsonpath.JsonPath;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.client.RestTestClient;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Runs the whole backend over HTTP against a real database, connected as the restricted application role. */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
 @AutoConfigureRestTestClient
+@Import(HttpTest.Outside.class)
 abstract class HttpTest {
 
     // Started once and shared by every test class; Testcontainers removes it when the JVM exits.
@@ -34,5 +60,94 @@ abstract class HttpTest {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.password", () -> "utp_app");
         registry.add("spring.flyway.password", POSTGRES::getPassword);
+        registry.add("utp.public-url", () -> "http://localhost:8080/");
+        registry.add("utp.keycloak.client-secret", () -> "utp-backend");
+    }
+
+    /** Replaces what lies outside UTP. A token is simply its claims, so a test can sign in as anyone. */
+    @TestConfiguration
+    static class Outside {
+
+        @Bean
+        @Primary
+        FakeIdentityProvider identities() {
+            return new FakeIdentityProvider();
+        }
+
+        @Bean
+        JwtDecoder jwtDecoder(JsonMapper json) {
+            return token -> {
+                var claims = json.readValue(Base64.getUrlDecoder().decode(token), new TypeReference<Map<String, Object>>() { });
+                return Jwt.withTokenValue(token).header("alg", "none").claims(all -> all.putAll(claims)).build();
+            };
+        }
+    }
+
+    @Autowired
+    RestTestClient http;
+    @Autowired
+    FakeIdentityProvider identities;
+    @Autowired
+    JsonMapper json;
+
+    record Session(UUID organizationId, UUID userId, String token) {
+    }
+
+    /** Creates an organization the way a platform administrator does, and signs in as its administrator. */
+    Session newOrganization() {
+        var email = UUID.randomUUID() + "@example.com";
+        var id = UUID.fromString(read(asPlatformAdministrator(HttpMethod.POST, "/platform/organizations", Map.of(
+                "name", "Organization " + UUID.randomUUID(),
+                "administrator", Map.of("email", email, "firstName", "Ana", "lastName", "Macuácua")))
+                .expectStatus().isCreated(), "$.id"));
+        return signIn(email, id);
+    }
+
+    Session signIn(String email, UUID organizationId) {
+        var person = identities.byEmail(email).orElseThrow();
+        return new Session(organizationId, person.id(), token(person.id(), false, identities.memberships.get(person.id())));
+    }
+
+    RestTestClient.ResponseSpec asPlatformAdministrator(HttpMethod method, String path, Object body) {
+        return send(method, path, body, headers -> headers.setBearerAuth(token(PLATFORM_ADMINISTRATOR, true, Set.of())));
+    }
+
+    static final UUID PLATFORM_ADMINISTRATOR = UUID.randomUUID();
+
+    RestTestClient.ResponseSpec get(Session session, String path) {
+        return send(session, HttpMethod.GET, path, null);
+    }
+
+    RestTestClient.ResponseSpec post(Session session, String path, Object body) {
+        return send(session, HttpMethod.POST, path, body);
+    }
+
+    RestTestClient.ResponseSpec patch(Session session, String path, Object body) {
+        return send(session, HttpMethod.PATCH, path, body);
+    }
+
+    RestTestClient.ResponseSpec send(Session session, HttpMethod method, String path, Object body) {
+        return send(method, path, body, headers -> {
+            headers.setBearerAuth(session.token());
+            headers.set("X-Organization-Id", session.organizationId().toString());
+        });
+    }
+
+    RestTestClient.ResponseSpec send(HttpMethod method, String path, Object body, Consumer<HttpHeaders> headers) {
+        var request = http.method(method).uri(URI.create("/api/v1" + path)).headers(headers);
+        return body == null ? request.exchange() : request.contentType(MediaType.APPLICATION_JSON).body(body).exchange();
+    }
+
+    String token(UUID userId, boolean platformAdministrator, Collection<UUID> organizations) {
+        var claim = new HashMap<String, Object>();
+        organizations.forEach(id -> claim.put("alias-" + id, Map.of("id", id.toString())));
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(json.writeValueAsBytes(Map.of(
+                "sub", userId.toString(), "name", "Test Person", "utp_organizations", List.of(claim),
+                "realm_access", Map.of("roles", platformAdministrator ? List.of("platform-admin") : List.of()))));
+    }
+
+    /** Reads one value from a response; a list or object comes back as it is. */
+    static <T> T read(RestTestClient.ResponseSpec response, String path) {
+        return JsonPath.read(new String(response.expectBody().returnResult().getResponseBody(), StandardCharsets.UTF_8), path);
     }
 }

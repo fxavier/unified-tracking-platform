@@ -1,0 +1,153 @@
+package com.utp.organization.internal;
+
+import java.net.http.HttpClient;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.utp.organization.IdentityProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
+
+@Component
+class KeycloakIdentityProvider implements IdentityProvider {
+
+    private static final String SET_PASSWORD = "UPDATE_PASSWORD";
+
+    private record Token(String access_token) {
+    }
+
+    private record User(UUID id, String email, String firstName, String lastName, List<String> requiredActions) {
+    }
+
+    private record Credential(String type) {
+    }
+
+    private final RestClient http;
+    private final String url;
+    private final String realm;
+    private final String clientId;
+    private final String clientSecret;
+    private final String publicUrl;
+
+    KeycloakIdentityProvider(@Value("${utp.keycloak.url}") String url, @Value("${utp.keycloak.realm}") String realm,
+            @Value("${utp.keycloak.client-id}") String clientId,
+            @Value("${utp.keycloak.client-secret}") String clientSecret, @Value("${utp.public-url}") String publicUrl) {
+        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build());
+        factory.setReadTimeout(Duration.ofSeconds(10));
+        this.http = RestClient.builder().baseUrl(url).requestFactory(factory).build();
+        this.url = url;
+        this.realm = realm;
+        this.clientId = clientId;
+        this.clientSecret = clientSecret;
+        this.publicUrl = publicUrl;
+    }
+
+    @Override
+    public UUID createOrganization(String name) {
+        try {
+            // The alias must be unique and is never shown.
+            var alias = UUID.randomUUID().toString();
+            return createdId(admin().post().uri("/organizations").contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("name", name, "alias", alias, "enabled", true)).retrieve().toBodilessEntity());
+        } catch (HttpClientErrorException.Conflict e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An organization with this name already exists");
+        }
+    }
+
+    @Override
+    public void deleteOrganization(UUID organizationId) {
+        admin().delete().uri("/organizations/{id}", organizationId).retrieve().toBodilessEntity();
+    }
+
+    @Override
+    public UUID addToOrganization(UUID organizationId, String email, String firstName, String lastName) {
+        var admin = admin();
+        var existing = admin.get().uri("/users?email={email}&exact=true", email).retrieve().body(User[].class);
+        var userId = existing.length > 0 ? existing[0].id() : createdId(admin.post().uri("/users")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("username", email, "email", email, "firstName", firstName, "lastName", lastName,
+                        "enabled", true, "requiredActions", List.of(SET_PASSWORD)))
+                .retrieve().toBodilessEntity());
+        // Also covers a person whose earlier invitation was never sent or never used.
+        if (existing.length == 0 || existing[0].requiredActions().contains(SET_PASSWORD)) {
+            admin.put().uri("/users/{id}/execute-actions-email?client_id=utp-web&redirect_uri={url}", userId, publicUrl).contentType(MediaType.APPLICATION_JSON)
+                    .body(List.of(SET_PASSWORD)).retrieve().toBodilessEntity();
+        }
+        try {
+            admin.post().uri("/organizations/{id}/members", organizationId).contentType(MediaType.APPLICATION_JSON)
+                    .body(userId.toString()).retrieve().toBodilessEntity();
+        } catch (HttpClientErrorException.Conflict e) {
+            // Already belongs to the organization, which is what was asked for.
+        }
+        return userId;
+    }
+
+    @Override
+    public void removeFromOrganization(UUID organizationId, UUID userId) {
+        try {
+            admin().delete().uri("/organizations/{id}/members/{user}", organizationId, userId).retrieve().toBodilessEntity();
+        } catch (HttpClientErrorException.NotFound e) {
+            // Already gone.
+        }
+    }
+
+    @Override
+    public void requireSecondFactor(UUID userId) {
+        var admin = admin();
+        var credentials = admin.get().uri("/users/{id}/credentials", userId).retrieve().body(Credential[].class);
+        if (Arrays.stream(credentials).anyMatch(credential -> "otp".equals(credential.type()))) {
+            return;
+        }
+        // Keycloak replaces the whole user, so send back everything it returned.
+        var user = admin.get().uri("/users/{id}", userId).retrieve()
+                .body(new ParameterizedTypeReference<Map<String, Object>>() { });
+        var actions = new LinkedHashSet<Object>((Collection<?>) user.getOrDefault("requiredActions", List.of()));
+        if (actions.add("CONFIGURE_TOTP")) {
+            user.put("requiredActions", actions);
+            admin.put().uri("/users/{id}", userId).contentType(MediaType.APPLICATION_JSON).body(user)
+                    .retrieve().toBodilessEntity();
+        }
+    }
+
+    @Override
+    public Optional<Person> find(UUID userId) {
+        try {
+            var user = admin().get().uri("/users/{id}", userId).retrieve().body(User.class);
+            return Optional.of(new Person(user.id(), user.email(), (user.firstName() + " " + user.lastName()).strip()));
+        } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        }
+    }
+
+    // ponytail: a new token per operation. These calls are rare; cache it if that changes.
+    private RestClient admin() {
+        var form = new LinkedMultiValueMap<String, String>();
+        form.add("grant_type", "client_credentials");
+        form.add("client_id", clientId);
+        form.add("client_secret", clientSecret);
+        var token = http.post().uri("/realms/{realm}/protocol/openid-connect/token", realm)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).body(form).retrieve().body(Token.class);
+        return http.mutate().baseUrl(url + "/admin/realms/" + realm)
+                .defaultHeaders(headers -> headers.setBearerAuth(token.access_token())).build();
+    }
+
+    private static UUID createdId(ResponseEntity<Void> response) {
+        var location = response.getHeaders().getLocation().getPath();
+        return UUID.fromString(location.substring(location.lastIndexOf('/') + 1));
+    }
+}

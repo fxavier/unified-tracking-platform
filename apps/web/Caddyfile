@@ -1,4 +1,12 @@
 :80 {
+	# Keycloak's administration console is not public (specification §8.1).
+	@private path /auth/admin /auth/admin/* /auth/realms/master /auth/realms/master/*
+	handle @private {
+		respond 404
+	}
+	handle /auth/* {
+		reverse_proxy keycloak:8080
+	}
 	@backend path /api/* /actuator/health
 	handle @backend {
 		reverse_proxy backend:8080

@@ -1,0 +1,93 @@
+package com.utp.organization.internal;
+
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import com.utp.organization.Role;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1")
+class OrganizationController {
+
+    record NewOrganization(@NotBlank @Size(max = 200) String name, ZoneId timeZone, @NotNull @Valid Administrator administrator) {
+    }
+
+    record Administrator(@NotBlank @Email String email, @NotBlank String firstName, @NotBlank String lastName) {
+    }
+
+    record OrganizationChanges(@Size(min = 1, max = 200) String name, ZoneId timeZone,
+            @Min(30) @Max(365) Integer retentionDays) {
+    }
+
+    record Me(String name, boolean platformAdministrator, List<MyOrganization> organizations) {
+    }
+
+    record MyOrganization(UUID id, String name, String timeZone, String status, Role role, Set<String> permissions) {
+    }
+
+    private final OrganizationService service;
+
+    OrganizationController(OrganizationService service) {
+        this.service = service;
+    }
+
+    @GetMapping("/me")
+    @PreAuthorize("isAuthenticated()")
+    Me me(@AuthenticationPrincipal Jwt jwt) {
+        var userId = UUID.fromString(jwt.getSubject());
+        var mine = TokenClaims.organizations(jwt).stream()
+                .flatMap(id -> service.membership(id, userId).stream())
+                .map(m -> new MyOrganization(m.organization().id(), m.organization().name(), m.organization().timeZone(),
+                        m.organization().status(), m.role(), m.role().permissions()))
+                .toList();
+        return new Me(jwt.getClaimAsString("name"), TokenClaims.isPlatformAdministrator(jwt), mine);
+    }
+
+    @GetMapping("/platform/organizations")
+    @PreAuthorize("hasRole('PLATFORM_ADMIN')")
+    List<OrganizationView> all() {
+        return service.all();
+    }
+
+    @PostMapping("/platform/organizations")
+    @PreAuthorize("hasRole('PLATFORM_ADMIN')")
+    @ResponseStatus(HttpStatus.CREATED)
+    OrganizationView create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody NewOrganization request) {
+        var admin = request.administrator();
+        return service.create(UUID.fromString(jwt.getSubject()), request.name(),
+                request.timeZone() == null ? ZoneId.of("Africa/Maputo") : request.timeZone(),
+                admin.email(), admin.firstName(), admin.lastName());
+    }
+
+    @GetMapping("/organization")
+    @PreAuthorize("hasAuthority('organization:read')")
+    OrganizationView current() {
+        return service.current();
+    }
+
+    @PatchMapping("/organization")
+    @PreAuthorize("hasAuthority('organization:update')")
+    OrganizationView update(@Valid @RequestBody OrganizationChanges changes) {
+        return service.update(changes.name(), changes.timeZone(), changes.retentionDays());
+    }
+}

@@ -1,0 +1,22 @@
+# 23: Staging environment with Terraform (TASK-086)
+
+**What to build:** Terraform creates a staging environment on AWS that has the same shape as production, and a release can be deployed to it.
+
+**Needed from the user before starting:** an AWS account and how agents may access it, a domain name, a monthly budget limit, and who approves each `terraform apply`. Agents never apply or destroy without that approval.
+
+**Blocked by:** 22 (Release images and the production stack)
+
+**Status:** needs-info
+
+**Spec:** `specification-1.2.0.md` ADR-018, §3.1 and §9
+
+- [ ] The four points above are decided and recorded here, without account numbers or keys
+- [ ] Terraform state is remote, encrypted and locked, and is never in git
+- [ ] One set of modules serves staging and production. The region and sizes are variables
+- [ ] The environment has one virtual machine, PostgreSQL 18 with PostGIS on RDS with separate databases and users for UTP, Keycloak and Traccar, and private S3 buckets for exports and the map
+- [ ] The database is not reachable from the internet, storage is encrypted, and administration uses no open SSH port
+- [ ] The application's database role is not a superuser, owns no table and cannot bypass row-level security. The isolation tests' checks pass against RDS
+- [ ] Secrets are in AWS's secret store, and no long-lived AWS key is in GitHub
+- [ ] A budget alert exists before the first paid resource
+- [ ] A release is deployed to staging with one command, after which sign-in, the live map and a test position work
+- [ ] A second `terraform plan` shows no changes

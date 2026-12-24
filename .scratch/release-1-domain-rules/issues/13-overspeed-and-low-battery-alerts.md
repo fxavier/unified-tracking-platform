@@ -2,15 +2,15 @@
 
 **What to build:** Members are alerted when an entity exceeds its speed limit or its battery is low. Both resolve by themselves.
 
-**Needed from the user before starting:** the battery level that counts as low, the level at which the alert ends, and whether overspeed needs a minimum duration.
+**Decided by the user on 2026-12-24:** low battery starts at 20% or below and ends at 30% or above. Overspeed starts after 2 consecutive positions above the limit and ends after 2 consecutive positions at or below it.
 
 **Blocked by:** 12 (Offline alerts)
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 **Spec:** `../PRD.md`, user stories 18, 20
 
-- [ ] The three open values are decided and recorded in this ticket
+- [x] The three open values are decided and recorded in this ticket
 - [ ] Overspeed applies only to entities with a speed limit, and resolves when the speed drops back
 - [ ] Low battery resolves when the battery recovers to the agreed level
 - [ ] A value hovering around a threshold does not raise repeated alerts

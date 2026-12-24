@@ -17,3 +17,7 @@ First check whether Traccar's API can delete positions for one tracker and perio
 - [ ] The administrator can see whether the erasure is in progress or complete, and a failure in Traccar is retried
 - [ ] The erasure is audited without coordinates; only administrators can request one
 - [ ] Tests replace Traccar's API, including its failures
+
+## Comments
+
+2026-12-24: Traccar's API documents `DELETE /positions` with `deviceId`, `from` and `to`, all required: it deletes one device's positions in a period. Confirm against the version in use, including which timestamp the period filters.

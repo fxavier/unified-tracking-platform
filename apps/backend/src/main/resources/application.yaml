@@ -1,4 +1,22 @@
 spring:
+  threads:
+    virtual:
+      enabled: true
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  mvc:
+    problemdetails:
+      enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${UTP_ISSUER:http://localhost:8080/auth/realms/utp}
+          # Set separately because the backend reaches Keycloak on the private network, not through the public address.
+          jwk-set-uri: ${UTP_KEYCLOAK_URL:http://localhost:8080/auth}/realms/utp/protocol/openid-connect/certs
+          audiences: utp-api
   application:
     name: utp
   # The application connects as a restricted role; only Flyway connects as the owner (ADR-012).
@@ -21,3 +39,12 @@ management:
   endpoint:
     health:
       show-components: always
+
+utp:
+  # Where people open the web app. Links in emails start with it.
+  public-url: ${UTP_PUBLIC_URL:http://localhost:8080/}
+  keycloak:
+    url: ${UTP_KEYCLOAK_URL:http://localhost:8080/auth}
+    realm: utp
+    client-id: utp-backend
+    client-secret: ${UTP_KEYCLOAK_CLIENT_SECRET}

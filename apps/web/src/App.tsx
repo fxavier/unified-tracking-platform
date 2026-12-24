@@ -1,36 +1,105 @@
 import { useQuery } from '@tanstack/react-query'
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
+import { useAuth } from 'react-oidc-context'
+import { type Me, OrganizationContext, useApi } from './api'
+import { AuditPage } from './pages/AuditPage'
+import { OrganizationPage } from './pages/OrganizationPage'
+import { PlatformPage } from './pages/PlatformPage'
+import { Button, ErrorMessage, Select } from './ui'
 
-type Health = { status: string; components?: { db?: { status: string } } }
+type Entry = { path: string; label: string; permission: string; page: ReactNode }
 
-// The backend answers 503 with the same JSON body when a component is down, so the status code is not checked.
-async function fetchHealth(): Promise<Health> {
-  const response = await fetch('/actuator/health')
-  return response.json()
+const pages: Entry[] = [
+  { path: '#/organization', label: 'Organização', permission: 'organization:read', page: <OrganizationPage /> },
+  { path: '#/audit', label: 'Auditoria', permission: 'audit:read', page: <AuditPage /> },
+]
+
+function useHash() {
+  return useSyncExternalStore(
+    (changed) => {
+      addEventListener('hashchange', changed)
+      return () => removeEventListener('hashchange', changed)
+    },
+    () => location.hash,
+  )
 }
 
 export function App() {
-  const health = useQuery({ queryKey: ['health'], queryFn: fetchHealth, refetchInterval: 5000, retry: false })
+  const auth = useAuth()
+  const signedOut = !auth.isLoading && !auth.isAuthenticated && !auth.activeNavigator && !auth.error
+
+  useEffect(() => {
+    if (signedOut) void auth.signinRedirect({ url_state: location.hash })
+  }, [signedOut, auth])
+
+  if (auth.error && !auth.isAuthenticated) {
+    return (
+      <Message>
+        <p role="alert">Não foi possível iniciar a sessão.</p>
+        <Button onClick={() => void auth.signinRedirect()}>Tentar novamente</Button>
+      </Message>
+    )
+  }
+  return auth.isAuthenticated ? <SignedIn /> : <Message>A iniciar sessão…</Message>
+}
+
+function SignedIn() {
+  const auth = useAuth()
+  const api = useApi()
+  const hash = useHash()
+  const [selected, setSelected] = useState<string>()
+  const me = useQuery({ queryKey: ['me'], queryFn: () => api<Me>('/me') })
+
+  if (me.isPending) return <Message>A carregar…</Message>
+  if (me.isError) return <Message><ErrorMessage error={me.error} /></Message>
+
+  const { organizations, platformAdministrator } = me.data
+  const organization = organizations.find(({ id }) => id === selected) ?? organizations[0] ?? null
+  const available = pages.filter(({ permission }) => organization?.permissions.includes(permission))
+  const platform: Entry = { path: '#/platform', label: 'Plataforma', permission: '', page: <PlatformPage /> }
+  if (platformAdministrator) available.push(platform)
+  const current = available.find(({ path }) => path === hash.split('?')[0]) ?? available[0]
 
   return (
-    <main className="mx-auto max-w-md p-6">
-      <h1 className="text-2xl font-semibold">Estado do sistema</h1>
-      {health.isPending ? (
-        <p className="mt-4">A verificar…</p>
-      ) : (
-        <dl className="mt-4 space-y-2" aria-live="polite">
-          <Status name="Servidor" up={!health.isError} />
-          <Status name="Base de dados" up={!health.isError && health.data.components?.db?.status === 'UP'} />
-        </dl>
-      )}
-    </main>
+    <OrganizationContext value={organization}>
+      <div className="min-h-dvh bg-slate-50 text-slate-900">
+        <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-slate-300 bg-white px-4 py-3">
+          <strong>UTP</strong>
+          <nav aria-label="Principal" className="flex flex-1 flex-wrap gap-x-4 gap-y-1 text-sm">
+            {available.map(({ path, label }) => (
+              <a
+                key={path}
+                href={path}
+                aria-current={path === current?.path ? 'page' : undefined}
+                className="rounded px-1 py-1 hover:underline aria-[current=page]:font-semibold aria-[current=page]:text-blue-700"
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
+          {organizations.length > 1 && (
+            <Select label="Organização" value={organization?.id} onChange={(event) => setSelected(event.target.value)}>
+              {organizations.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+          )}
+          <span className="text-sm">{organizations.length === 1 ? `${me.data.name}, ${organization?.name}` : me.data.name}</span>
+          <Button secondary onClick={() => void auth.signoutRedirect()}>
+            Sair
+          </Button>
+        </header>
+        {/* The key discards every page's state when the organization changes. */}
+        <main key={organization?.id} className="mx-auto max-w-6xl space-y-4 p-4">
+          {current?.page ?? <p>Não pertence a nenhuma organização. Contacte o administrador.</p>}
+        </main>
+      </div>
+    </OrganizationContext>
   )
 }
 
-function Status({ name, up }: { name: string; up: boolean }) {
-  return (
-    <div className="flex justify-between rounded border border-slate-300 p-3">
-      <dt>{name}</dt>
-      <dd className={up ? 'text-green-700' : 'font-semibold text-red-700'}>{up ? 'Disponível' : 'Indisponível'}</dd>
-    </div>
-  )
+function Message({ children }: { children: ReactNode }) {
+  return <main className="mx-auto max-w-md space-y-4 p-6">{children}</main>
 }
