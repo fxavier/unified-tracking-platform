@@ -4,6 +4,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -41,5 +42,10 @@ public class EntitySettings {
                     return new Tracked(row.getObject("entity_id", UUID.class),
                             minutes == null ? null : Duration.ofMinutes(minutes), row.getTimestamp("tracked_since").toInstant());
                 }).list();
+    }
+
+    public Optional<Float> speedLimitKmh(UUID entityId) {
+        return jdbc.sql("SELECT speed_limit_kmh FROM tracked_entity WHERE id = ? AND speed_limit_kmh IS NOT NULL")
+                .param(entityId).query(Float.class).optional();
     }
 }

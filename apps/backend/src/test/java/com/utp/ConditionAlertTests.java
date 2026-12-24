@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
@@ -106,6 +108,74 @@ class ConditionAlertTests extends HttpTest {
         assertThat(alerts(admin)).hasSize(1);
         silence(Duration.ofHours(2));
         assertThat(alerts(admin)).hasSize(2);
+    }
+
+    @Test
+    void overspeedNeedsTwoPositionsInARowToStartAndToEnd() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        details(admin, truck, Map.of("speedLimitKmh", 100)).expectStatus().isOk();
+
+        assertThat(speeds(admin, truck, 0, 120, 90, 120, 100, 99)).as("never twice in a row").isEmpty();
+        assertThat(speeds(admin, truck, 10, 101, 102)).containsExactly("OVERSPEED " + minute(10) + " null");
+        assertThat(speeds(admin, truck, 20, 90, 130, 100, 120)).as("hovering changes nothing").hasSize(1);
+        assertThat(speeds(admin, truck, 30, 90, 90)).containsExactly("OVERSPEED " + minute(10) + " " + minute(30));
+        assertThat(speeds(admin, truck, 40, 130, 130, 130, 130)).hasSize(2);
+        // Without a limit there is nothing left to exceed.
+        details(admin, truck, Map.of()).expectStatus().isOk();
+        assertThat(speeds(admin, truck, 50, 130)).first().isEqualTo("OVERSPEED " + minute(40) + " " + minute(50));
+        assertThat(speeds(admin, truck, 51, 150, 150)).hasSize(2);
+    }
+
+    @Test
+    void lowBatteryStartsAt20PercentAndEndsAt30() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        assertThat(batteries(admin, truck, 0, 80, 21)).isEmpty();
+        assertThat(batteries(admin, truck, 10, 20)).containsExactly("LOW_BATTERY " + minute(10) + " null");
+        assertThat(batteries(admin, truck, 20, 25, 19, 29, 20)).hasSize(1).first().asString().endsWith("null");
+        assertThat(batteries(admin, truck, 30, 30)).containsExactly("LOW_BATTERY " + minute(10) + " " + minute(30));
+        assertThat(batteries(admin, truck, 40, 29, 21)).hasSize(1);
+        assertThat(batteries(admin, truck, 50, 5)).hasSize(2);
+    }
+
+    @Test
+    void latePositionsNeitherRaiseNorEndAnAlert() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        details(admin, truck, Map.of("speedLimitKmh", 100)).expectStatus().isOk();
+        speeds(admin, truck, 60, 90);
+        assertThat(speeds(admin, truck, 10, 130, 130, 130)).isEmpty();
+        assertThat(batteries(admin, truck, 20, 3)).isEmpty();
+
+        assertThat(speeds(admin, truck, 70, 130, 130)).hasSize(1);
+        assertThat(speeds(admin, truck, 40, 50, 50, 50)).containsExactly("OVERSPEED " + minute(70) + " null");
+    }
+
+    private final Instant start = Instant.now().truncatedTo(ChronoUnit.SECONDS).minus(Duration.ofHours(3));
+
+    private Instant minute(int minute) {
+        return start.plusSeconds(60L * minute);
+    }
+
+    /** Reports one speed a minute and returns all alerts, newest first, as "TYPE start end". */
+    private List<String> speeds(Session admin, Tracked truck, int from, double... speeds) {
+        for (int i = 0; i < speeds.length; i++) {
+            report(truck.imei(), minute(from + i), -25.9, 32.6, Map.of("speed", speeds[i] / 1.852, "attributes", Map.of()))
+                    .expectStatus().isNoContent();
+        }
+        return summary(admin);
+    }
+
+    private List<String> batteries(Session admin, Tracked truck, int from, double... levels) {
+        for (int i = 0; i < levels.length; i++) {
+            report(truck, minute(from + i), Map.of("batteryLevel", levels[i]));
+        }
+        return summary(admin);
+    }
+
+    private List<String> summary(Session admin) {
+        return alerts(admin).stream().map(alert -> alert.get("type") + " " + alert.get("occurredAt") + " " + alert.get("endedAt")).toList();
     }
 
     private Instant now() {

@@ -6,12 +6,16 @@
 
 **Blocked by:** 12 (Offline alerts)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec:** `../PRD.md`, user stories 18, 20
 
 - [x] The three open values are decided and recorded in this ticket
-- [ ] Overspeed applies only to entities with a speed limit, and resolves when the speed drops back
-- [ ] Low battery resolves when the battery recovers to the agreed level
-- [ ] A value hovering around a threshold does not raise repeated alerts
-- [ ] A late position neither raises nor resolves an alert
+- [x] Overspeed applies only to entities with a speed limit, and resolves when the speed drops back
+- [x] Low battery resolves when the battery recovers to the agreed level
+- [x] A value hovering around a threshold does not raise repeated alerts
+- [x] A late position neither raises nor resolves an alert
+
+## Comments
+
+2026-12-24: Verified by HTTP tests and in Chrome with a real Traccar. A speed equal to the limit is not above it. Both alerts carry the time of the first position that showed the change. Removing the speed limit ends an overspeed alert.

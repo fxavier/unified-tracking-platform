@@ -4,6 +4,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -21,11 +22,18 @@ import org.springframework.stereotype.Component;
 
 /** Notices when a condition of an entity starts and ends. */
 @Component
-class ConditionMonitor {
+class ConditionMonitor implements PositionBatchProcessor {
 
     private static final Duration OFFLINE_WITH_IGNITION = Duration.ofHours(2);
     // Parked trackers sleep.
     private static final Duration OFFLINE_OTHERWISE = Duration.ofHours(24);
+
+    // Apart, so that a battery hovering around one level does not raise one alert after another.
+    private static final int LOW_BATTERY_PERCENTAGE = 20;
+    private static final int RECOVERED_BATTERY_PERCENTAGE = 30;
+
+    private record State(UUID id, Instant pendingSince) {
+    }
 
     private record Heard(UUID entityId, Instant lastReceivedAt, Boolean ignition) {
     }
@@ -60,6 +68,57 @@ class ConditionMonitor {
         jdbc.sql("UPDATE latest_position SET last_received_at = ? WHERE entity_id = ?")
                 .params(Timestamp.from(now), entityId).update();
         end(entityId, Type.OFFLINE, now);
+    }
+
+    /** Receives no late positions, so these neither start nor end a condition. */
+    @Override
+    public void process(UUID entityId, List<Position> positions) {
+        var limit = settings.speedLimitKmh(entityId);
+        for (var position : positions) {
+            var at = position.recordedAt();
+            var battery = position.batteryPercentage();
+            if (battery != null && (battery <= LOW_BATTERY_PERCENTAGE || battery >= RECOVERED_BATTERY_PERCENTAGE)) {
+                observe(entityId, Type.LOW_BATTERY, battery <= LOW_BATTERY_PERCENTAGE, at, false);
+            }
+            if (limit.isEmpty()) {
+                end(entityId, Type.OVERSPEED, at);
+            } else if (position.speedKmh() != null) {
+                observe(entityId, Type.OVERSPEED, position.speedKmh() > limit.get(), at, true);
+            }
+        }
+    }
+
+    /**
+     * @param holds what this position says
+     * @param confirm whether to believe a change only when the next position says the same
+     */
+    private void observe(UUID entityId, Type type, boolean holds, Instant at, boolean confirm) {
+        var state = jdbc.sql("SELECT id, pending_since FROM entity_condition WHERE entity_id = ? AND type = ?")
+                .params(entityId, type.name()).query(State.class).optional().orElse(new State(null, null));
+        if (holds == (state.id() != null)) {
+            if (state.pendingSince() != null) {
+                pend(entityId, type, null);
+            }
+        } else if (confirm && state.pendingSince() == null) {
+            pend(entityId, type, at);
+        } else {
+            var since = confirm ? state.pendingSince() : at;
+            if (holds) {
+                start(entityId, type, since);
+            } else {
+                end(entityId, type, since);
+            }
+        }
+    }
+
+    private void pend(UUID entityId, Type type, Instant since) {
+        jdbc.sql("""
+                        INSERT INTO entity_condition (organization_id, entity_id, type, pending_since)
+                        VALUES (:organization, :entity, :type, :since)
+                        ON CONFLICT (entity_id, type) DO UPDATE SET pending_since = EXCLUDED.pending_since
+                        """)
+                .param("organization", Tenant.id()).param("entity", entityId).param("type", type.name())
+                .param("since", since == null ? null : Timestamp.from(since)).update();
     }
 
     @Scheduled(initialDelayString = "${utp.jobs.initial-delay:PT1M}", fixedDelayString = "PT1M")

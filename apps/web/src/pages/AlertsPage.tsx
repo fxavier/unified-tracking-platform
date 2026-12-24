@@ -19,6 +19,8 @@ const types: Record<string, string> = {
   GEOFENCE_ENTERED: 'Entrou na geocerca',
   GEOFENCE_EXITED: 'Saiu da geocerca',
   OFFLINE: 'Sem comunicar',
+  OVERSPEED: 'Excesso de velocidade',
+  LOW_BATTERY: 'Bateria fraca',
 }
 
 export function AlertsPage() {
