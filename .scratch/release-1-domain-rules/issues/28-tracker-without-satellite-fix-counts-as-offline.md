@@ -34,6 +34,6 @@ Limits:
 - An entity that has never had a place, or whose latest one was erased, has no offline alert, as before.
 - A report without a new place that Traccar failed to forward is found only by the reconciliation that reads everything, once a day or after an outage, unless the old place is recent. Even that one asks only for places of the last 14 days, so a missed report that repeats an older place is never found. The next report ends the alert anyway.
 
-2026-12-24: The independent review checked the map in a browser, also at 390 px, with a real local Traccar: the place kept its age, the report was shown and no extra position was stored. Its findings are fixed:
+2026-12-24: The orchestrator checked the map in a browser, also at 390 px, with a real local Traccar: the place kept its age, the report was shown and no extra position was stored. The findings of the independent review are fixed:
 - The map now says "Última comunicação: há …", because a tracker that delivers a delayed place does have a new one. This wording was not seen in a browser again.
 - A report that arrives late ends an offline alert by the same rule that raises one, with the present ignition, assignment and reactivation. Tests: `ConditionAlertTests.delayedReportsThatArriveOneByOneEndTheAlertOnceTheSilenceIsShortEnough`, `aDelayedReportThatTheIgnitionIsOffAllowsTheLongerSilence`, `aMissedReportDoesNotRaiseASecondAlertWhenTheSilenceCountsFromTheAssignment`.
