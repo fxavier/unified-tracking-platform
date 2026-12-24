@@ -1,6 +1,6 @@
 # 34: Small gaps when requests coincide or a tracker changes hands
 
-Known and accepted for the pilot. Each needs requests within milliseconds, or a tracker whose clock runs ahead at the moment it changes hands.
+Known and accepted for the pilot. They need requests that coincide, or arise around an erasure or a change of a tracker's assignment.
 
 - Archiving an entity while a tracker is assigned to it, or while its assignment is given an end in the future, can leave the archived entity with an open assignment. Unassigning repairs it. Locking the entity in all three would prevent it.
 - Changing a member's entity access while that member is removed can make one of the two requests fail with an error.
