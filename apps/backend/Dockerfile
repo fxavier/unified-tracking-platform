@@ -7,7 +7,8 @@ COPY src src
 RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -ntp package -DskipTests
 
 FROM eclipse-temurin:25-jre-alpine
-RUN adduser -D utp
+# The base image can be older than the fixes of its packages.
+RUN apk upgrade --no-cache && adduser -D utp
 USER utp
 COPY --from=build /app/target/utp-backend-*.jar /app.jar
 EXPOSE 8080
