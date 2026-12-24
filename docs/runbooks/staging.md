@@ -103,6 +103,7 @@ certificate" in `production.md`. In staging, from the repository:
 (
   set -e   # Never go on without the old authority: a new one would be made, and trackers would refuse the certificate.
   work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT   # Also after a failure, because the authority's key is in there.
   aws secretsmanager get-secret-value --profile utp-staging --secret-id utp-staging/tracker-authority \
     --query SecretString --output text > "$work/authority"
   openssl x509 -in "$work/authority" -out "$work/authority.pem"
@@ -110,7 +111,6 @@ certificate" in `production.md`. In staging, from the repository:
   infrastructure/production/tracker-certificate.sh "$work" trackers.<domain>
   aws secretsmanager put-secret-value --profile utp-staging --secret-id utp-staging/tracker-certificate \
     --secret-string "file://$work/tracker.pem"
-  rm -rf "$work"
   infrastructure/terraform/deploy.sh staging <commit that runs now>
 )
 ```
