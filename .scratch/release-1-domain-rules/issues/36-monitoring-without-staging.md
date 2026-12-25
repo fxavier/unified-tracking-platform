@@ -57,3 +57,5 @@ Limits:
 - `LogWatch` took the name of a library in stack traces for a token. It now also reads what is logged while UTP starts and between two tests; such a finding fails the next test and says so.
 - A position that waited in quarantine for its tracker's assignment was counted as missing when it was stored: `MonitoringTests.aPositionThatWaitedInQuarantineWasNotMissing`.
 - `run.sh` checks that the backend reports each number that `monitoring.tf` uses.
+
+Full backend run on 2026-12-25, with these fixes: 250 tests, no failures. `terraform fmt`, `validate` and `test` pass. `run.sh` has not run with these changes; CI runs it.
