@@ -61,8 +61,9 @@ class EntityAccessController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     public void replace(@PathVariable UUID userId, @RequestBody List<@Valid Access> entities) {
-        requireMember(userId);
         members.changeEntities(userId, () -> {
+            // With the lock, because someone invited has another identifier once they accept.
+            requireMember(userId);
             jdbc.sql("DELETE FROM member_entity_access WHERE user_id = ?").param(userId).update();
             for (var entity : entities) {
                 access.requireVisible(entity.entityId());

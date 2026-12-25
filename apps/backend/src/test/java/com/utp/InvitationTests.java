@@ -1,8 +1,10 @@
 package com.utp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.DriverManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -12,6 +14,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 
 import com.utp.organization.IdentityProvider;
@@ -488,6 +492,28 @@ class InvitationTests extends HttpTest {
         }
         assertThat(members(admin)).hasSize(2);
         assertThat(identities.memberships.get(rui.id())).contains(admin.organizationId());
+    }
+
+    @Test
+    void changingTheEntitiesOfSomeoneWhoAcceptsMeanwhileSaysThatNothingChanged() throws Exception {
+        var admin = newOrganization();
+        var rui = rui();
+        invite(admin, rui.email(), "VIEWER").expectStatus().isCreated();
+        var path = "/members/" + row(admin, rui.email()).get("userId") + "/entity-access";
+        try (var threads = Executors.newFixedThreadPool(2);
+                var connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+                var statement = connection.createStatement()) {
+            connection.setAutoCommit(false);
+            // Another change of a member is under way, and these wait for it one after the other.
+            statement.execute("SELECT id FROM organization WHERE id = '" + admin.organizationId() + "' FOR NO KEY UPDATE");
+            var accepting = threads.submit(() -> accept(rui, admin).expectStatus().isNoContent());
+            assertThatThrownBy(() -> accepting.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            var changing = threads.submit(() -> send(admin, HttpMethod.PUT, path, List.of()).expectStatus().isNotFound());
+            assertThatThrownBy(() -> changing.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            connection.commit();
+            accepting.get(10, TimeUnit.SECONDS);
+            changing.get(10, TimeUnit.SECONDS);
+        }
     }
 
     @Test
