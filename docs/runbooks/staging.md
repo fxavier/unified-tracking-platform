@@ -93,6 +93,12 @@ DROP DATABASE IF EXISTS traccar WITH (FORCE);
 DROP ROLE IF EXISTS utp_app, utp_owner, keycloak, traccar;
 ```
 
+## The list of removals
+
+What was removed stays removed after a restore because of the list in `/var/lib/utp/removals` on the machine (ADR-0022). The
+machine copies it every minute to the bucket `utp-staging-removals-...`, and `deploy.sh` brings it back, so a new machine has it.
+If copying fails, `journalctl -t utp-removals` on the machine says so. How to restore: `restore.md`.
+
 ## Tracker certificate
 
 `authority.pem`, which goes into every tracker, is the first part of the secret `utp-staging/tracker-authority`. The second part

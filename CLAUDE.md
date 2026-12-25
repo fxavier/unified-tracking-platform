@@ -58,11 +58,12 @@ A modular monolith (`com.utp.*`) on Spring Boot and Spring Modulith, with Postgr
 
 **When you add something, also connect it to these:**
 - Data that shows where an entity was: implement `EntityDataHolder` (erasure) and declare an `ExpiringData` bean (retention).
+- Anything that removes data or withdraws access, or gives back what such a change took: call `Removals.record` in the same transaction and implement `RepeatableRemoval`, or it comes undone when the database is restored (ADR-0022). Identifiers and times only.
 - Anything that shows history: go through `HistoryRequests`, which checks access and records the purpose.
 - Anything that reads `member`: leave out those who are only invited (`invited_until`), and tell an administrator nothing that depends on whether an email address has an account (ADR-0021).
 - An alert: ask `Suspensions.silence`, because nothing during a suspension may raise one.
 - An endpoint UTP's staff may open with support access: add it to `SupportAccess`. Everything else stays closed to them.
-- An audited action: add its label in `AuditPage.tsx`.
+- An audited action: add its label in `AuditPage.tsx`. A new kind of removal is audited as `REAPPLIED_<kind>`.
 - A setting: add it to `infrastructure/production/compose.yml` and `example.env`.
 - Anything the browser loads: it must come from UTP itself. The content security policy in `apps/web/Caddyfile` blocks the rest.
 
