@@ -77,10 +77,18 @@ every 10 seconds are not affected. A backlog is: with 25 positions in a packet, 
 hour at 10-second intervals takes about 45 seconds. A tracker must wait longer than 3 seconds for an answer; check this
 setting on the first real one.
 
+**Tried on 25 December 2026** with Traccar alone and 200 connections that send all the time. Each round stops it in the middle of about 4,000
+confirmed positions and then looks for them:
+
+| Traccar's database | Orderly stop, 4 rounds | Killed, 4 rounds |
+|---|---|---|
+| PostgreSQL 18, as in production | none lost | none lost |
+| H2, locally, as it was | 0, 12, 80, 0 lost | 30, 84, 60, 30 lost |
+| H2 with `DB_CLOSE_ON_EXIT=FALSE;WRITE_DELAY=0`, as it is now | none lost | none lost |
+
 **What can still be lost:**
 
-- Traccar killed, or its machine without power: nothing that was confirmed, as long as the database keeps what it has committed.
-  PostgreSQL in production does. The local Traccar uses H2, which writes to disk a little later. Neither case was tried, only an orderly restart.
+- The machine without power: nothing confirmed, as long as the database's disk keeps what it reported as written. Not tried.
 - Traccar cannot write to its database: it logs "Failed to store position" and confirms all the same (`DatabaseHandler`). It still
   forwards the position to UTP and tries again for about an hour, but only from memory. If Traccar also stops in that time, the
   position is lost, and the reconciliation cannot find it. In production Traccar and UTP share one database server, so **an

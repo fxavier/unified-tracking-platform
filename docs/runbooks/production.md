@@ -35,6 +35,7 @@ settings that another does not have. Then `deploy.sh /etc/utp/production.env <co
 whose CI run is green. The script stops
 before changing anything when a setting or an image is missing, and ends by checking what is reachable from outside.
 People see an error for less than a minute. Trackers' positions are kept by Traccar and recovered afterwards.
+`docs/capacity.md` says what a restart or an outage can still lose.
 
 ## Back to the previous version
 
