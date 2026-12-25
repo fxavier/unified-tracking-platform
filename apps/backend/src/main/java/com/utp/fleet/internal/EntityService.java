@@ -5,10 +5,15 @@ import java.util.List;
 import java.util.UUID;
 
 import com.utp.audit.Audit;
+import com.utp.audit.Erasures;
+import com.utp.audit.Removal;
+import com.utp.audit.Removals;
+import com.utp.audit.RepeatableRemoval;
 import com.utp.fleet.EntityAccess;
 import com.utp.fleet.EntityInUse;
 import com.utp.fleet.EntityUnarchived;
 import com.utp.organization.CurrentMember;
+import com.utp.organization.MemberAccess;
 import com.utp.organization.NotFoundException;
 import com.utp.organization.Tenant;
 import org.springframework.context.ApplicationEventPublisher;
@@ -20,7 +25,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Transactional
-class EntityService {
+class EntityService implements RepeatableRemoval {
+
+    private static final String KIND = "ENTITY";
+
+    record State(boolean archived) {
+    }
 
     private final TrackedEntityRepository entities;
     private final AssignmentRepository assignments;
@@ -30,9 +40,16 @@ class EntityService {
     private final Audit audit;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final Removals removals;
+    private final Erasures erasures;
+    private final MemberAccess members;
 
     EntityService(TrackedEntityRepository entities, AssignmentRepository assignments, EntityAccess access,
-            JdbcClient jdbc, List<EntityInUse> inUse, Audit audit, ApplicationEventPublisher events, Clock clock) {
+            JdbcClient jdbc, List<EntityInUse> inUse, Audit audit, ApplicationEventPublisher events, Clock clock,
+            Removals removals, Erasures erasures, MemberAccess members) {
+        this.removals = removals;
+        this.erasures = erasures;
+        this.members = members;
         this.events = events;
         this.inUse = inUse;
         this.access = access;
@@ -59,8 +76,9 @@ class EntityService {
         var entity = entities.saveAndFlush(new TrackedEntity(id, Tenant.id(), details, clock.instant()));
         if (!CurrentMember.get().allEntities()) {
             // Otherwise a limited member could not see what they just created.
-            jdbc.sql("INSERT INTO member_entity_access (organization_id, user_id, entity_id) VALUES (?, ?, ?)")
-                    .params(Tenant.id(), CurrentMember.get().userId(), id).update();
+            var userId = CurrentMember.get().userId();
+            members.changeEntities(userId, () -> jdbc.sql("INSERT INTO member_entity_access (organization_id, user_id, entity_id) VALUES (?, ?, ?)")
+                    .params(Tenant.id(), userId, id).update());
         }
         record("ENTITY_CREATED", id);
         return entity.toView();
@@ -81,6 +99,7 @@ class EntityService {
         var entity = lock(id);
         entity.archive();
         assignments.endCurrentOfEntity(id, clock.instant());
+        removals.record(Tenant.id(), KIND, id, new State(true));
         record("ENTITY_ARCHIVED", id);
         return entity.toView();
     }
@@ -95,6 +114,7 @@ class EntityService {
         // A tracker assigned at the very moment of archiving may still be on it.
         assignments.endCurrentOfEntity(id, clock.instant());
         events.publishEvent(new EntityUnarchived(id));
+        removals.record(Tenant.id(), KIND, id, new State(false));
         record("ENTITY_UNARCHIVED", id);
         return entity.toView();
     }
@@ -108,7 +128,25 @@ class EntityService {
         }
         entities.delete(entity);
         entities.flush();
+        removals.record(Tenant.id(), KIND, id, null);
         record("ENTITY_DELETED", id);
+    }
+
+    @Override
+    public String kind() {
+        return KIND;
+    }
+
+    /** Bringing an entity back into use is not repeated: that gives something, and a member can do it again. */
+    @Override
+    public boolean repeat(Removal removal) {
+        var id = removal.subject();
+        var state = removals.state(removal, State.class);
+        if (state != null) {
+            return state.archived() && jdbc.sql("UPDATE tracked_entity SET status = 'ARCHIVED' WHERE id = ? AND status = 'ACTIVE'").param(id).update() == 1;
+        }
+        erasures.eraseRemains(id);
+        return jdbc.sql("DELETE FROM tracked_entity WHERE id = ?").param(id).update() == 1;
     }
 
     TrackedEntity find(UUID id) {

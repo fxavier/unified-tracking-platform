@@ -137,6 +137,21 @@ class KeycloakTests extends HttpTest {
                 .containsEntry("email", "own@example.com").containsEntry("username", "own@example.com");
     }
 
+    @Test
+    void endsTheSessionsOfEverybody() {
+        usePassword(keycloak.account("session@example.com", "Ana", "Macuácua").id());
+        var http = RestClient.builder().baseUrl("http://localhost:" + KEYCLOAK.getMappedPort(8080) + "/realms/utp/protocol/openid-connect/token")
+                .defaultHeader("Content-Type", MediaType.APPLICATION_FORM_URLENCODED_VALUE).build();
+        String signedIn = http.post().body("grant_type=password&client_id=admin-cli&username=session@example.com&password=secret").retrieve().body(String.class);
+        String refresh = JsonPath.read(signedIn, "$.refresh_token");
+        refresh = JsonPath.read(http.post().body("grant_type=refresh_token&client_id=admin-cli&refresh_token=" + refresh).retrieve().body(String.class), "$.refresh_token");
+
+        keycloak.endAllSessions();
+
+        var ended = "grant_type=refresh_token&client_id=admin-cli&refresh_token=" + refresh;
+        assertThatThrownBy(() -> http.post().body(ended).retrieve().body(String.class)).isInstanceOf(HttpClientErrorException.BadRequest.class);
+    }
+
     /** The audit log takes the name from here. Signs in as the web app does, step by step. */
     @Test
     void theWebAppsTokenCarriesThePersonsName() throws Exception {

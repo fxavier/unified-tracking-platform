@@ -88,7 +88,12 @@ data "aws_iam_policy_document" "machine" {
   }
   statement {
     actions   = ["s3:ListBucket"]
-    resources = [aws_s3_bucket.map.arn]
+    resources = [aws_s3_bucket.map.arn, aws_s3_bucket.removals.arn]
+  }
+  # Not to delete: only the bucket itself forgets.
+  statement {
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${aws_s3_bucket.removals.arn}/*"]
   }
 }
 

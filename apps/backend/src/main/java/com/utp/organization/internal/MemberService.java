@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 import com.utp.audit.Audit;
 import com.utp.organization.CurrentMember;
 import com.utp.organization.IdentityProvider;
+import com.utp.organization.MemberAccess;
 import com.utp.organization.NotFoundException;
 import com.utp.organization.Role;
 import com.utp.organization.Tenant;
@@ -29,9 +30,11 @@ class MemberService {
     private final TransactionTemplate transaction;
     private final OrganizationRepository organizations;
     private final Invitations invitations;
+    private final MemberAccess access;
 
     MemberService(MemberRepository members, IdentityProvider identities, Audit audit, TransactionTemplate transaction,
-            OrganizationRepository organizations, Invitations invitations) {
+            OrganizationRepository organizations, Invitations invitations, MemberAccess access) {
+        this.access = access;
         this.organizations = organizations;
         this.invitations = invitations;
         this.members = members;
@@ -72,7 +75,7 @@ class MemberService {
             identities.requireSecondFactor(userId);
         }
         transaction.executeWithoutResult(status -> {
-            invitations.lockOrganization();
+            access.lock();
             var member = find(userId);
             if (changes.role() != null && changes.role() != Role.ADMIN) {
                 requireAnotherAdministrator(member);
@@ -84,6 +87,8 @@ class MemberService {
                 }
                 member.setAlertEmails(changes.alertEmails());
             }
+            members.flush();
+            access.record(personId(member));
             record("MEMBER_CHANGED");
         });
     }
@@ -98,15 +103,21 @@ class MemberService {
 
     void remove(UUID userId) {
         var person = transaction.execute(status -> {
-            invitations.lockOrganization();
+            access.lock();
             var member = find(userId);
             requireAnotherAdministrator(member);
             members.delete(member);
+            members.flush();
+            access.record(personId(member));
             record(member.isInvited() ? "INVITATION_WITHDRAWN" : "MEMBER_REMOVED");
-            return member.isInvited() ? member.getInvitedPersonId() : userId;
+            return personId(member);
         });
         // Access already ended with the row above. This only tidies what Keycloak asserts.
         identities.removeFromOrganization(Tenant.id(), person);
+    }
+
+    private static UUID personId(Member member) {
+        return member.isInvited() ? member.getInvitedPersonId() : member.getUserId();
     }
 
     private Member find(UUID userId) {

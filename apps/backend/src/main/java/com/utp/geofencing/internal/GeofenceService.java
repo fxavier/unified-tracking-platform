@@ -9,6 +9,9 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import com.utp.audit.Audit;
+import com.utp.audit.Removal;
+import com.utp.audit.Removals;
+import com.utp.audit.RepeatableRemoval;
 import com.utp.fleet.EntityAccess;
 import com.utp.geofencing.ActiveHours;
 import com.utp.geofencing.Crossings;
@@ -24,7 +27,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 @Transactional
-class GeofenceService {
+class GeofenceService implements RepeatableRemoval {
+
+    private static final String KIND = "GEOFENCE";
 
     record GeofenceView(UUID id, String name, GeofenceDetails.Circle circle, List<GeofenceDetails.Point> polygon,
             boolean active, Set<UUID> entityIds, boolean alertOnEntry, boolean alertOnExit, ActiveHours activeHours) {
@@ -38,8 +43,10 @@ class GeofenceService {
     private final EntityAccess access;
     private final Audit audit;
     private final JsonMapper json;
+    private final Removals removals;
 
-    GeofenceService(JdbcClient jdbc, EntityAccess access, Audit audit, JsonMapper json) {
+    GeofenceService(JdbcClient jdbc, EntityAccess access, Audit audit, JsonMapper json, Removals removals) {
+        this.removals = removals;
         this.jdbc = jdbc;
         this.access = access;
         this.audit = audit;
@@ -120,8 +127,23 @@ class GeofenceService {
         requireNoneHidden("geofence_entity", id);
         // These go with the geofence.
         requireNoneHidden("crossing", id);
-        jdbc.sql("DELETE FROM geofence WHERE id = ?").param(id).update();
+        remove(id);
+        removals.record(Tenant.id(), KIND, id, null);
         record("GEOFENCE_DELETED", id);
+    }
+
+    private boolean remove(UUID id) {
+        return jdbc.sql("DELETE FROM geofence WHERE id = ?").param(id).update() == 1;
+    }
+
+    @Override
+    public String kind() {
+        return KIND;
+    }
+
+    @Override
+    public boolean repeat(Removal removal) {
+        return remove(removal.subject());
     }
 
     /** Takes the same locks in the same order as {@link CrossingDetector}, so that the two never wait for each other. */

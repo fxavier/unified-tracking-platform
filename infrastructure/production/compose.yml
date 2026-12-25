@@ -60,11 +60,14 @@ services:
       UTP_TRIPS_SPEED_KMH: ${UTP_TRIPS_SPEED_KMH:-5}
       UTP_TRIPS_START: ${UTP_TRIPS_START:-2m}
       UTP_TRIPS_STOP: ${UTP_TRIPS_STOP:-5m}
+      UTP_REMOVALS_DIR: /removals
       # One JSON object for each line of the log. The alarms are made from it.
       LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash
       # Whose expiry the backend watches.
       UTP_CERTIFICATES: web:443,tracker-tls:5027
-    volumes: [*database-ca]
+    volumes:
+      - *database-ca
+      - ${UTP_REMOVALS_DIR:?UTP_REMOVALS_DIR is missing}:/removals
     depends_on:
       keycloak: { condition: service_healthy }
     healthcheck:

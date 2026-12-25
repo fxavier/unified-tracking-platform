@@ -9,8 +9,12 @@ import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 
 import com.utp.audit.Audit;
+import com.utp.audit.Removal;
+import com.utp.audit.Removals;
+import com.utp.audit.RepeatableRemoval;
 import com.utp.organization.CurrentMember;
 import com.utp.organization.IdentityProvider;
+import com.utp.organization.MemberAccess;
 import com.utp.organization.Role;
 import com.utp.organization.Tenant;
 import org.springframework.http.HttpStatus;
@@ -20,7 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-class OrganizationService {
+class OrganizationService implements RepeatableRemoval {
 
     record Membership(OrganizationView organization, Role role, boolean allEntities) {
     }
@@ -29,7 +33,15 @@ class OrganizationService {
     record PlatformView(UUID id, String name, String timeZone, String status, long memberCount) {
     }
 
+    private static final String KIND = "ORGANIZATION";
+
+    /** The suspensions as PostgreSQL writes them. */
+    record State(String suspendedAt, String pastSuspensions, int retentionDays) {
+    }
+
     private final SupportAccess support;
+    private final MemberAccess access;
+    private final Removals removals;
     private final Invitations invitations;
     private final OrganizationRepository organizations;
     private final MemberRepository members;
@@ -41,7 +53,9 @@ class OrganizationService {
     private final ReentrantLock renaming = new ReentrantLock();
 
     OrganizationService(SupportAccess support, Invitations invitations, OrganizationRepository organizations, MemberRepository members, IdentityProvider identities,
-            Audit audit, TransactionTemplate transaction, JdbcClient jdbc, Clock clock) {
+            Audit audit, TransactionTemplate transaction, JdbcClient jdbc, Clock clock, MemberAccess access, Removals removals) {
+        this.access = access;
+        this.removals = removals;
         this.jdbc = jdbc;
         this.support = support;
         this.invitations = invitations;
@@ -84,11 +98,13 @@ class OrganizationService {
             });
             var invitation = invitations.send(name, email, firstName, lastName, Role.ADMIN, true);
             var replaced = transaction.execute(status -> {
-                invitations.lockOrganization();
+                access.lock();
                 requireNoMembers();
                 var others = members.findByInvitedUntilIsNotNull().stream()
                         .filter(member -> !member.getInvitedPersonId().equals(invitation.personId())).toList();
                 members.deleteAll(others);
+                members.flush();
+                others.forEach(other -> access.record(other.getInvitedPersonId()));
                 invitations.save(invitation);
                 audit.record(id, actor, "MEMBER_INVITED");
                 return others.stream().map(Member::getInvitedPersonId).toList();
@@ -164,8 +180,12 @@ class OrganizationService {
 
     private OrganizationView save(String name, ZoneId timeZone, Integer retentionDays) {
         return transaction.execute(status -> {
+            // Before reading, or a suspension that is just being stored would be missing in the state recorded below.
+            access.lock();
             var organization = organizations.findById(Tenant.id()).orElseThrow();
             organization.update(name, timeZone, retentionDays);
+            organizations.flush();
+            recordState(Tenant.id());
             audit.record(Tenant.id(), CurrentMember.get().userId(), "ORGANIZATION_UPDATED");
             return organization.toView();
         });
@@ -190,9 +210,35 @@ class OrganizationService {
             }
             // Doing it twice changes nothing.
             if (jdbc.sql(statement).param("id", id).param("now", Timestamp.from(clock.instant())).update() == 1) {
+                recordState(id);
                 audit.record(id, actor, action);
             }
         }));
+    }
+
+    private void recordState(UUID id) {
+        removals.record(id, KIND, id, jdbc.sql("""
+                        SELECT suspended_at::text, past_suspensions::text, retention_days FROM organization WHERE id = ?
+                        """).param(id).query(State.class).single());
+    }
+
+    @Override
+    public String kind() {
+        return KIND;
+    }
+
+    @Override
+    public boolean repeat(Removal removal) {
+        var state = removals.state(removal, State.class);
+        return jdbc.sql("""
+                        UPDATE organization o SET suspended_at = s.suspended_at, past_suspensions = s.past_suspensions, retention_days = s.retention_days
+                        FROM (SELECT CAST(:suspended AS timestamptz) AS suspended_at, CAST(:past AS tstzmultirange) AS past_suspensions,
+                                     CAST(:days AS integer) AS retention_days) s
+                        WHERE o.id = :id AND (o.suspended_at, o.past_suspensions, o.retention_days)
+                            IS DISTINCT FROM (s.suspended_at, s.past_suspensions, s.retention_days)
+                        """)
+                .param("suspended", state.suspendedAt()).param("past", state.pastSuspensions()).param("days", state.retentionDays())
+                .param("id", removal.subject()).update() == 1;
     }
 
     Optional<Membership> membership(UUID organizationId, UUID userId) {

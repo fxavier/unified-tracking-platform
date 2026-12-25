@@ -10,6 +10,7 @@ import java.util.UUID;
 import com.utp.audit.Audit;
 import com.utp.audit.ExpiringData;
 import com.utp.organization.IdentityProvider;
+import com.utp.organization.MemberAccess;
 import com.utp.organization.Role;
 import com.utp.organization.Tenant;
 import org.springframework.beans.factory.annotation.Value;
@@ -45,6 +46,7 @@ class Invitations {
     }
 
     private final MemberRepository members;
+    private final MemberAccess access;
     private final OrganizationRepository organizations;
     private final IdentityProvider identities;
     private final Audit audit;
@@ -55,10 +57,11 @@ class Invitations {
     private final String from;
     private final String publicUrl;
 
-    Invitations(MemberRepository members, OrganizationRepository organizations, IdentityProvider identities, Audit audit,
+    Invitations(MemberRepository members, MemberAccess access, OrganizationRepository organizations, IdentityProvider identities, Audit audit,
             TransactionTemplate transaction, JdbcClient jdbc, JavaMailSender mail, Clock clock,
             @Value("${utp.mail-from}") String from, @Value("${utp.public-url}") String publicUrl) {
         this.members = members;
+        this.access = access;
         this.organizations = organizations;
         this.identities = identities;
         this.audit = audit;
@@ -98,12 +101,14 @@ class Invitations {
 
     /** Within the caller's transaction. Someone who was invited before keeps that invitation, with its entities. */
     Member save(Invitation invitation) {
-        lockOrganization();
+        access.lock();
         requireNoMember(invitation.personId());
         var member = members.findByInvitedPersonId(invitation.personId())
                 .orElseGet(() -> new Member(Tenant.id(), UUID.randomUUID(), invitation.role(), invitation.allEntities()));
         member.invite(invitation, clock.instant().plus(VALID_FOR));
-        return members.saveAndFlush(member);
+        members.saveAndFlush(member);
+        access.record(invitation.personId());
+        return member;
     }
 
     private void requireNoMember(UUID personId) {
@@ -129,7 +134,7 @@ class Invitations {
                 identities.requireSecondFactor(personId);
             }
             var member = transaction.execute(status -> {
-                lockOrganization();
+                access.lock();
                 var invited = answered(personId, key);
                 if (invited.isEmpty()) {
                     return members.existsById(new Member.Key(organizationId, personId));
@@ -142,6 +147,7 @@ class Invitations {
                                     invited_name = NULL, invited_until = NULL, invitation_key = NULL
                                 WHERE invited_person_id = ?
                                 """).param(personId).update();
+                access.record(personId);
                 audit.record(organizationId, personId, "INVITATION_ACCEPTED");
                 return true;
             });
@@ -159,10 +165,12 @@ class Invitations {
     void refuse(UUID organizationId, UUID personId) {
         Tenant.runAs(organizationId, () -> {
             boolean refused = transaction.execute(status -> {
-                lockOrganization();
+                access.lock();
                 var invited = members.findByInvitedPersonId(personId);
                 invited.ifPresent(member -> {
                     members.delete(member);
+                    members.flush();
+                    access.record(personId);
                     // Without the person, whose identifier the organization has never seen.
                     audit.record(organizationId, null, "INVITATION_REFUSED");
                 });
@@ -184,15 +192,6 @@ class Invitations {
 
     private Optional<Member> open(UUID personId) {
         return members.findByInvitedPersonId(personId).filter(member -> member.getInvitedUntil().isAfter(clock.instant()));
-    }
-
-    /**
-     * Taken before a member is read, so that changes, removals and acceptances run one after another: two at once can
-     * neither leave no administrator nor combine into what neither asked for. One lock for all of them cannot deadlock,
-     * and this strength lets rows that refer to the organization be added meanwhile.
-     */
-    void lockOrganization() {
-        jdbc.sql("SELECT id FROM organization WHERE id = ? FOR NO KEY UPDATE").param(Tenant.id()).query(UUID.class).optional();
     }
 
     private SimpleMailMessage message(String organizationName, String email, String link) {
