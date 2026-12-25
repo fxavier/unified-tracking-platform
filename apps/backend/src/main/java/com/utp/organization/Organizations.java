@@ -61,6 +61,13 @@ public class Organizations {
                 .list().stream().flatMap(Optional::stream).toList();
     }
 
+    /** Someone with what they may do now in the current organization, as every request of theirs is judged. */
+    public Optional<CurrentMember> member(UUID userId) {
+        return jdbc.sql("SELECT role, all_entities FROM member WHERE user_id = ?").param(userId)
+                .query((row, number) -> new CurrentMember(userId, Role.valueOf(row.getString("role")).permissions(), row.getBoolean("all_entities")))
+                .optional();
+    }
+
     public Suspensions suspensions() {
         return new Suspensions(jdbc.sql("""
                         SELECT lower(period) AS start, upper(period) AS "end" FROM organization, unnest(past_suspensions) AS period WHERE id = :id

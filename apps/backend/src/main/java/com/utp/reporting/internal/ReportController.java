@@ -5,10 +5,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.utp.audit.Purpose;
 import com.utp.fleet.EntitySettings;
+import com.utp.organization.CurrentMember;
 import com.utp.organization.Organizations;
 import com.utp.organization.Tenant;
 import com.utp.tracking.HistoryRequests;
@@ -36,7 +38,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -66,6 +67,19 @@ class ReportController {
     }
 
     private static final Duration LONGEST_REPORT = Duration.ofDays(31);
+
+    /** Shown by the browser itself, outside the web app. */
+    private static final String NOTHING = """
+            <!DOCTYPE html>
+            <html lang="pt">
+            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>UTP</title></head>
+            <body>
+            <h1>Esta ligação não funciona</h1>
+            <p>As ligações para descarregar ficheiros funcionam por pouco tempo. Se ainda precisar dos dados, faça uma nova \
+            exportação no UTP ou contacte um administrador da sua organização.</p>
+            </body>
+            </html>
+            """;
 
     private final HistoryRequests requests;
     private final PositionHistory history;
@@ -107,12 +121,13 @@ class ReportController {
     public ExportService.Link export(@Valid @RequestBody NewExport request) {
         var kind = request.kind();
         requests.authorize(kind.action, request.entityId(), request.from(), request.to(), request.purpose(), kind.longest);
-        return save(kind, request.entityId(), request.from(), request.to(), ExportService.LINK_LASTS);
+        return exports.save(CurrentMember.get().userId(), request.entityId(), request.from(), request.to(), kind.fileName,
+                content(kind, request.entityId(), request.from(), request.to()));
     }
 
     /**
      * A privacy request must not wait until a suspended organization pays. UTP's staff can start the export, but the
-     * link goes only to the organization's administrators.
+     * links go only to the organization's administrators, one to each.
      */
     @PostMapping("/platform/organizations/{organizationId}/exports")
     @PreAuthorize("hasRole('PLATFORM_ADMIN')")
@@ -124,26 +139,44 @@ class ReportController {
             var entityId = entities.find(request.entity());
             requests.record(UUID.fromString(jwt.getSubject()), kind.action, entityId, request.from(), request.to(),
                     Purpose.PRIVACY_REQUEST, kind.longest);
-            var link = save(kind, entityId, request.from(), request.to(), ExportService.FILE_LASTS);
-            // If this fails, nothing above has happened.
-            email.send(entities.name(entityId), request.from(), request.to(), link);
+            var csv = content(kind, entityId, request.from(), request.to());
+            // If one cannot be sent, nothing is kept or recorded, and links sent before it open nothing.
+            for (var person : email.recipients()) {
+                var link = exports.saveForAdministrator(person.id(), entityId, request.from(), request.to(), kind.fileName, csv);
+                email.send(person, entities.name(entityId), request.from(), request.to(), link);
+            }
             return true;
         }));
     }
 
-    private ExportService.Link save(Kind kind, UUID entityId, Instant from, Instant to, Duration linkLasts) {
+    private String content(Kind kind, UUID entityId, Instant from, Instant to) {
         // An erasure either sees this file or has already taken what would be in it.
         locks.entity(entityId);
-        var csv = kind == Kind.TRIPS ? exports.trips(trips(entityId, from, to)) : exports.positions(history.between(entityId, from, to));
-        return exports.save(entityId, from, to, kind.fileName, csv, linkLasts);
+        return kind == Kind.TRIPS ? exports.trips(trips(entityId, from, to)) : exports.positions(history.between(entityId, from, to));
     }
 
-    /** Needs no sign-in: whoever holds the link may use it, which is why it is unguessable and lasts 15 minutes. */
+    /** Needs no sign-in: whoever holds the link may use it while it works, which is why it is unguessable and lasts briefly. */
     @GetMapping("/downloads/{organizationId}/{token}")
     @PreAuthorize("permitAll()")
-    ResponseEntity<byte[]> download(@PathVariable UUID organizationId, @PathVariable String token) {
-        var file = Tenant.callAs(organizationId, () -> exports.open(token))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    ResponseEntity<byte[]> download(@PathVariable String organizationId, @PathVariable String token) {
+        return open(organizationId, token).map(ReportController::attachment)
+                // The same whatever the reason, because anyone may hold a link.
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore())
+                        .contentType(new MediaType("text", "html", StandardCharsets.UTF_8))
+                        .body(NOTHING.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private Optional<ExportService.File> open(String organizationId, String token) {
+        UUID id;
+        try {
+            id = UUID.fromString(organizationId);
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+        return Tenant.callAs(id, () -> exports.open(token));
+    }
+
+    private static ResponseEntity<byte[]> attachment(ExportService.File file) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(file.name()).build().toString())

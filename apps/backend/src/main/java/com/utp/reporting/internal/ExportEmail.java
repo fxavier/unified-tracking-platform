@@ -2,6 +2,7 @@ package com.utp.reporting.internal;
 
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 
 import com.utp.organization.IdentityProvider;
 import com.utp.organization.Organizations;
@@ -12,7 +13,7 @@ import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
-/** Sends an export's link to the organization's administrators when they cannot sign in to make it themselves. */
+/** Sends the links of an export to the organization's administrators when they cannot sign in to make it themselves. */
 @Component
 class ExportEmail {
 
@@ -31,16 +32,19 @@ class ExportEmail {
         this.publicUrl = publicUrl;
     }
 
-    void send(String entity, Instant start, Instant end, ExportService.Link link) {
-        var addresses = organizations.administrators().stream().flatMap(id -> identities.find(id).stream())
-                .map(IdentityProvider.Person::email).toArray(String[]::new);
-        if (addresses.length == 0) {
+    List<IdentityProvider.Person> recipients() {
+        var people = organizations.administrators().stream().flatMap(id -> identities.find(id).stream()).toList();
+        if (people.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The organization has no administrator to send this to");
         }
+        return people;
+    }
+
+    void send(IdentityProvider.Person person, String entity, Instant start, Instant end, ExportService.Link link) {
         var time = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(organizations.timeZone());
         var message = new SimpleMailMessage();
         message.setFrom(from);
-        message.setTo(addresses);
+        message.setTo(person.email());
         message.setSubject("Exportação de dados de localização");
         message.setText("""
                 A equipa do UTP preparou esta exportação para responder a um pedido legal ou de privacidade, porque a \
@@ -51,7 +55,8 @@ class ExportEmail {
 
                 Descarregar: %sapi/v1%s
 
-                A ligação funciona até %s, para quem a tiver. Não a reencaminhe.
+                A ligação foi criada só para si e funciona até %s, enquanto for administrador da organização. \
+                Quem a tiver pode usá-la, por isso não a reencaminhe.
                 """.formatted(entity, time.format(start), time.format(end), publicUrl, link.path(), time.format(link.expiresAt())));
         mail.send(message);
     }
