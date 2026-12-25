@@ -61,6 +61,10 @@ services:
       UTP_TRIPS_START: ${UTP_TRIPS_START:-2m}
       UTP_TRIPS_STOP: ${UTP_TRIPS_STOP:-5m}
       UTP_REMOVALS_DIR: /removals
+      # One JSON object for each line of the log. The alarms are made from it.
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash
+      # Whose expiry the backend watches.
+      UTP_CERTIFICATES: web:443,tracker-tls:5027
     volumes:
       - *database-ca
       - ${UTP_REMOVALS_DIR:?UTP_REMOVALS_DIR is missing}:/removals
@@ -87,6 +91,9 @@ services:
       # Its console answers only through a tunnel to the machine. See docs/runbooks/production.md.
       KC_HOSTNAME_ADMIN: http://localhost:8090/auth
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_LOG_CONSOLE_OUTPUT: json
+      # It would log the email address of everyone who mistypes a password.
+      KC_LOG_LEVEL: info,org.keycloak.events:error
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${UTP_KEYCLOAK_ADMIN_PASSWORD:?UTP_KEYCLOAK_ADMIN_PASSWORD is missing}
       # Used once, when the realm is created.

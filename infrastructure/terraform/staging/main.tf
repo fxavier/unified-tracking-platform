@@ -20,6 +20,11 @@ variable "platform_email" {
   type = string
 }
 
+variable "alarm_email" {
+  type      = string
+  sensitive = true
+}
+
 variable "region" {
   type    = string
   default = "eu-west-1"
@@ -39,6 +44,7 @@ module "utp" {
   name               = "staging"
   domain             = var.domain
   platform_email     = var.platform_email
+  alarm_email        = var.alarm_email
   machine_type       = "t3a.large"
   database_type      = "db.t4g.micro"
   database_gigabytes = 20

@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -103,10 +104,10 @@ public class Removals {
         return files().stream().filter(entry -> !entry.recordedAt().isBefore(expiry())).toList();
     }
 
-    /** Whether somebody has to say what happened: nothing at all is in the directory, not even another file. */
+    /** Whether somebody has to say what happened: nothing at all is in the directory, not even a file that says to go on. */
     public boolean nothingListed() {
         try (var files = Files.list(directory)) {
-            return files.findAny().isEmpty();
+            return files.allMatch(copied()::equals);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -131,6 +132,31 @@ public class Removals {
                 .params(removal.id(), removal.organizationId(), removal.kind(), removal.subject(),
                         removal.state() == null ? null : json.writeValueAsString(removal.state()), Timestamp.from(removal.recordedAt()))
                 .update();
+    }
+
+    /** Whether the current organization has an entry from before the moment that is not in the directory. */
+    @Transactional(readOnly = true)
+    public boolean anyUnlisted(List<Listed> entries, Instant before) {
+        var listed = entries.stream().map(Listed::id).collect(Collectors.toSet());
+        return !listed.containsAll(jdbc.sql("SELECT id FROM removal WHERE recorded_at >= ? AND recorded_at < ?")
+                .params(Timestamp.from(expiry()), Timestamp.from(before)).query(UUID.class).set());
+    }
+
+    /** Whether the directory used to be copied away from the machine, but not since the moment. */
+    public boolean copyStoppedBefore(Instant moment) {
+        try {
+            return Files.getLastModifiedTime(copied()).toInstant().isBefore(moment);
+        } catch (NoSuchFileException e) {
+            // Nothing says that it is copied, for example in development.
+            return false;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** What copies the directory touches this file each time that it succeeds. */
+    private Path copied() {
+        return directory.resolve("copied");
     }
 
     /** Writes the files of the current organization that are missing, because UTP stopped or the disk was full. */

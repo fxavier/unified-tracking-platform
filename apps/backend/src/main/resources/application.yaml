@@ -84,6 +84,8 @@ utp:
   mail-from: ${UTP_MAIL_FROM:utp@utp.local}
   # Where the list of removals is kept, outside the database (ADR-0022).
   removals-directory: ${UTP_REMOVALS_DIR}
+  # "host:port" of what shows a certificate to people and trackers, to warn before it expires.
+  certificates: ${UTP_CERTIFICATES:}
   traccar:
     url: ${UTP_TRACCAR_URL:http://localhost:8082}
     token: ${UTP_TRACCAR_TOKEN}

@@ -306,6 +306,8 @@ class RestoreTests extends HttpTest {
         for (var file : files()) {
             Files.delete(file);
         }
+        // The copying goes on, but that is not a list.
+        Files.createFile(list.resolve("copied"));
         assertThatThrownBy(this::restore).hasStackTraceContaining("The list of removals is empty");
 
         Files.createFile(list.resolve("accepted"));
@@ -346,7 +348,7 @@ class RestoreTests extends HttpTest {
     }
 
     private void start() {
-        utp = new SpringApplicationBuilder(UtpApplication.class, Outside.class).run(
+        utp = new SpringApplicationBuilder(UtpApplication.class, Outside.class).initializers(context -> LogWatch.attach()).run(
                 "--server.port=0", "--spring.datasource.url=" + url(), "--spring.datasource.password=utp_app",
                 "--spring.flyway.password=" + POSTGRES.getPassword(), "--utp.public-url=http://localhost:8080/",
                 "--UTP_TRACCAR_URL=" + TRACCAR.url(), "--UTP_TRACCAR_TOKEN=" + FakeTraccar.TOKEN, "--utp.traccar.secret=" + TRACCAR_SECRET,

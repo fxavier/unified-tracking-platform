@@ -14,7 +14,7 @@ Do not start an older version than the one that wrote the list.
 
 1. **Stop everything that uses the database.** Traccar too, or it goes on receiving:
    `docker compose -p utp-production stop web tracker-tls backend keycloak traccar`
-2. **Check the list.** `ls <list> | tail -1` shows the newest entry; its name starts with the time, in UTC. There is one every
+2. **Check the list.** `ls <list> | grep json | tail -1` shows the newest entry; its name starts with the time, in UTC. There is one every
    night for each organization, so it cannot be older than a day. On a new machine, or if the directory is empty or behind,
    bring it back from its copy first, and give it to user 1000: `chown -R 1000:1000 <list>`. Never delete a file from it.
 3. **Restore the server** to the last good moment, beside the old one. Do not touch the old one: it may still be needed. With
@@ -23,7 +23,8 @@ Do not start an older version than the one that wrote the list.
    are those of the restored moment.
 5. **Start:** `infrastructure/production/deploy.sh <env> <version>`. This is the command that removes everything again. It ends
    by itself when UTP is open. It gives up after some minutes; if UTP was still working, run it again.
-6. **Read what it did:** `docker compose -p utp-production logs backend | grep -i -A1 restored`. It must say how many removals the
+6. **Read what it did:** `docker compose -p utp-production logs --no-log-prefix backend | jq -r '"\(.["@timestamp"]) \(.message)"' |
+   grep -E "removals|administrator"`. It must say how many removals the
    database lacked, the time of the last one, and that all of them are done again. If it says nothing, the database lacked
    none. Compare with step 2: the times must agree.
    - `Organization ... has no administrator`: whoever became one after the restored moment was not a member yet. Agree with the
@@ -40,7 +41,13 @@ Do not start an older version than the one that wrote the list.
 
 ## If UTP does not start
 
-Read `docker compose -p utp-production logs --tail 50 backend`. It tries again by itself, and repeating is always safe.
+The alarms `health` and `silence` go off meanwhile, and end when UTP is open. To read why:
+
+```bash
+docker compose -p utp-production logs --no-log-prefix backend | jq -r 'select(.level == "ERROR") | .stack_trace // .message' | grep -E '^(Caused by|[a-z.]+\.[A-Z])' | tail -5
+```
+
+It tries again by itself, and repeating is always safe.
 
 | It says | Do |
 |---|---|

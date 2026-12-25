@@ -72,6 +72,12 @@ for name in $(grep -oE '\$\{UTP_[A-Z_]+:\?' "$STACK/compose.yml" | tr -d '${:?' 
 done
 for name in $(grep -oE '^UTP_[A-Z_]+' "$STACK/example.env"); do grep -q "^$name=" "$ENV_FILE" || { echo "FAILED: $name is not tested"; exit 1; }; done
 
+step "with a log group, only the backend's log goes to CloudWatch"
+UTP_LOG_GROUP=group UTP_LOG_REGION=region docker compose --env-file "$ENV_FILE" -f "$STACK/compose.yml" -f "$STACK/cloudwatch.yml" config --format json \
+    | jq -e '.services | .backend.logging == {driver: "awslogs", options: {"awslogs-group": "group", "awslogs-region": "region",
+        "awslogs-stream": "backend", mode: "non-blocking", "max-buffer-size": "4m"}}
+        and all(del(.backend)[]; .logging.driver == "json-file")' > /dev/null || { echo "FAILED: the logs go elsewhere"; exit 1; }
+
 step "our images do not run as root and hold no secret"
 for image in utp-backend utp-web; do
     user=$(docker image inspect "local/$image:$VERSION" --format '{{.Config.User}}')
@@ -133,11 +139,25 @@ step "a position that UTP lost is recovered from Traccar"
 reconcile_after "DELETE FROM latest_position; DELETE FROM position; DELETE FROM reconciliation"
 [ "$(utp_has)" = "1|1|0" ] || { echo "FAILED: not recovered: $(utp_has)"; exit 1; }
 
-step "Traccar keeps its data in the external database, for 14 days, and no coordinates are logged"
+step "Traccar keeps its data in the external database, for 14 days"
 [ "$(database -d traccar -c "SELECT count(*) FROM tc_positions")" -ge 1 ]
 compose exec -T traccar grep -q "database.historyDays'>14<" /opt/traccar/conf/traccar.xml
 compose exec -T traccar grep -q "database.registerUnknown'>false<" /opt/traccar/conf/traccar.xml
-! compose logs 2>&1 | grep -E -- "-25\.9|longitude" || { echo "FAILED: coordinates in the logs"; exit 1; }
+
+step "the backend's log is JSON and says how UTP is"
+for _ in $(seq 60); do
+    report=$(compose logs --no-log-prefix backend | jq -Rc 'fromjson? | select(.logger_name == "com.utp.Monitoring" and .trackers == 1)' | tail -1)
+    [ -n "$report" ] && break; sleep 5
+done
+# Zero also proves that both certificates can be read.
+jq -e '.certificateExpiring == 0 and .stuckEvents == 0 and .retentionMissed == 0 and .removalsUnsafe == 0 and (.diskFreePercent | . > 0 and . <= 100)' \
+    <<< "$report" > /dev/null || { echo "FAILED: UTP reports '$report'"; exit 1; }
+numbers=$(sed -nE 's/.*number = "([A-Za-z]+)".*/\1/p' "$STACK/../terraform/utp/monitoring.tf")
+[ -n "$numbers" ] || { echo "FAILED: no alarm found in monitoring.tf"; exit 1; }
+for number in $numbers; do
+    jq -e --arg number "$number" '.[$number] | type == "number"' <<< "$report" > /dev/null || { echo "FAILED: the alarm for $number has no number"; exit 1; }
+done
+! compose logs --no-log-prefix backend | jq -Rr 'select(((try fromjson catch null) | type) != "object")' | grep . || { echo "FAILED: not JSON"; exit 1; }
 
 step "UTP's database user is confined"
 [ "$(database -d utp -c "SELECT count(*) FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner WHERE r.rolname = 'utp_app'")" = 0 ]
@@ -212,7 +232,7 @@ done
 [ "$(in_utp)" = "$erased" ] && traccar_is "$erased,$kept" || fail "the restored databases are not from before"
 # Without Keycloak it cannot finish, so it must not open.
 compose up -d --no-deps backend 2> /dev/null
-closed() { compose logs --since 5m backend 2>&1 | grep -q "UTP stays closed"; }
+closed() { [ -n "$(compose logs --since 5m backend 2>&1 | grep "UTP stays closed")" ]; }
 eventually "the restore was not noticed" closed; sleep 5
 [ "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:8443/api/v1/me)" = 502 ] || fail "UTP answers before the removals were done again"
 "$STACK/deploy.sh" "$ENV_FILE" "$VERSION"
@@ -222,6 +242,15 @@ answers 200 "$(api admin GET /entities)" > /dev/null
 [[ "$(in_utp)" != *$erased* ]] || fail "the erased position is back"
 eventually "the position that Traccar has was not recovered: $(in_utp)" utp_is "$kept"
 eventually "the erased position stays in Traccar" traccar_is "$kept"
+
+step "no coordinates, tokens or email addresses are logged"
+# The address of someone who mistypes a password too.
+curl -s -d 'grant_type=password&client_id=admin-cli&username=mistyped@example.com&password=x' \
+    http://localhost:8090/auth/realms/master/protocol/openid-connect/token | grep -q invalid_grant || { echo "FAILED: no failed sign-in"; exit 1; }
+secrets=$(sed -nE 's/^UTP_[A-Z_]*(PASSWORD|SECRET|TOKEN)=//p' "$ENV_FILE")
+! compose logs 2>&1 | grep -E -- "-25\.9|longitude|eyJ[A-Za-z0-9_-]{10}|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[a-z]{2,}\b" \
+    || { echo "FAILED: private data in the logs"; exit 1; }
+! compose logs 2>&1 | grep -F -- "$secrets" || { echo "FAILED: a secret in the logs"; exit 1; }
 
 step "the previous version can be started again"
 docker tag "local/utp-backend:$VERSION" "local/utp-backend:previous"; docker tag "local/utp-web:$VERSION" "local/utp-web:previous"

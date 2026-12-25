@@ -19,7 +19,8 @@ these two as well.
    For `UTP_REMOVALS_DIR`, make a directory for user 1000 only: `install -d -o 1000 -g 1000 -m 700 /var/lib/utp/removals`. UTP writes
    there what was removed, so that it stays removed after the database is restored. **Copy the directory to another place every
    minute**, for example with `rsync` from cron, and let that copy forget files after 30 days, not sooner. It must survive the
-   loss of this machine and of the database.
+   loss of this machine and of the database. Let the job `touch` the file `copied` in the directory each time it succeeds: then
+   `removalsUnsafe` in the line `Monitoring` is 1 when the copying stops.
 6. **Domain:** point it at the machine. Caddy then gets the certificate by itself, through port 443.
 7. **Images:** they are at `ghcr.io/fxavier/utp-backend` and `utp-web`. If they are private, run `docker login ghcr.io`
    with a token that may only read packages.
@@ -80,4 +81,15 @@ Change it in the env file and run `deploy.sh` with the present version. Two need
 ## Logs
 
 `docker compose -p utp-production logs --since 1h backend`. Each part keeps at most 100 MB. They never contain
-coordinates, tokens or raw messages from trackers.
+coordinates, tokens, email addresses or raw messages from trackers. Keycloak therefore does not log failed sign-ins.
+
+The backend writes one JSON object per line. To read them:
+`docker compose -p utp-production logs --no-log-prefix backend | jq -r '"\(.["@timestamp"]) \(.level) \(.message)"'`
+
+Where `UTP_LOG_GROUP` is set, the backend's log also goes to Amazon CloudWatch, which keeps it for 30 days.
+
+## Alarms
+
+Every five minutes the backend writes a line that starts with `Monitoring`, with numbers about itself. On AWS, Terraform makes
+alarms from it. Elsewhere nobody is told unless something else reads these lines, and notices when they stop.
+`alarms.md` explains each alarm.

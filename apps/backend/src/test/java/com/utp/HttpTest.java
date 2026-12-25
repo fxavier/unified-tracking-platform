@@ -1,5 +1,7 @@
 package com.utp;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
@@ -21,6 +23,7 @@ import java.util.function.Consumer;
 import com.jayway.jsonpath.JsonPath;
 import com.utp.organization.IdentityProvider;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -79,6 +82,7 @@ abstract class HttpTest {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
+        LogWatch.attach();
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.password", () -> "utp_app");
         registry.add("spring.flyway.password", POSTGRES::getPassword);
@@ -137,6 +141,16 @@ abstract class HttpTest {
 
     @Autowired
     ScheduledAnnotationBeanPostProcessor scheduler;
+
+    @BeforeEach
+    void nothingPrivateWasLoggedBefore() {
+        assertThat(LogWatch.takeFound()).as("private data in the log while UTP started, or after the test before this one").isEmpty();
+    }
+
+    @AfterEach
+    void nothingPrivateWasLogged() {
+        assertThat(LogWatch.takeFound()).as("coordinates, tokens or email addresses in the log").isEmpty();
+    }
 
     @AfterEach
     void returnToThePresent() {

@@ -23,7 +23,7 @@ secret certificate_secret > "$ETC/tracker.pem"
 chown 99 "$ETC/tracker.pem" # The proxy's user.
 aws s3 sync --only-show-errors "s3://$(setting map_bucket)" "$ETC/map"
 # The list of removals (ADR-0022). What a lost machine had comes back before UTP starts, and each new entry leaves within a
-# minute. User 1000 is the backend.
+# minute. User 1000 is the backend, which notices by the file "copied" when that stops.
 REMOVALS=/var/lib/utp/removals; removals_bucket=$(setting removals_bucket)
 mkdir -p "$REMOVALS"
 aws s3 sync --only-show-errors "s3://$removals_bucket" "$REMOVALS"
@@ -32,7 +32,7 @@ copy_removals="aws s3 sync --only-show-errors --exclude '*' --include '*.json' $
 cat > /etc/cron.d/utp-removals <<CRON
 PATH=/usr/bin:/bin:/snap/bin
 AWS_DEFAULT_REGION=$AWS_DEFAULT_REGION
-* * * * * root $copy_removals || logger -t utp-removals -p user.err "The list of removals was not copied"
+* * * * * root $copy_removals && touch $REMOVALS/copied || logger -t utp-removals -p user.err "The list of removals was not copied"
 CRON
 chmod 644 /etc/cron.d/utp-removals
 chmod 755 "$ETC" "$ETC/map"; chmod 644 "$ETC/database-ca.pem" "$ETC"/map/*
@@ -55,6 +55,8 @@ UTP_MAIL_FROM=$(setting mail_from)
 UTP_MAP_DIR=$ETC/map
 UTP_TRACKER_PEM=$ETC/tracker.pem
 UTP_REMOVALS_DIR=$REMOVALS
+UTP_LOG_GROUP=$(jq -r '.log_group // empty' <<< "$settings")
+UTP_LOG_REGION=$AWS_DEFAULT_REGION
 ENV
 } > "$ENV_FILE"
 
