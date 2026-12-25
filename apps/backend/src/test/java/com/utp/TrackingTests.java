@@ -111,7 +111,8 @@ class TrackingTests extends HttpTest {
         assertThat(com.jayway.jsonpath.JsonPath.<List<String>>read(body, "$[*].reason")).containsExactlyInAnyOrder(
                 "INVALID_COORDINATES", "IN_THE_FUTURE", "TOO_OLD", "NO_FIX", "INVALID_TELEMETRY", "NO_ASSIGNMENT");
         assertThat(com.jayway.jsonpath.JsonPath.<List<Integer>>read(body, "$[*].count")).containsOnly(1);
-        assertThat(body).doesNotContain("25.9");
+        // Without the times, whose seconds can look like a coordinate.
+        assertThat(body.replaceAll("T[\\d:.]+Z", "")).doesNotContain("25.9").doesNotContain("32.6");
     }
 
     @Test

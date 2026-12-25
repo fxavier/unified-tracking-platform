@@ -34,7 +34,8 @@ class HistoryTests extends HttpTest {
         assertThat(entry).containsEntry("actorId", manager.userId().toString()).containsEntry("entityId", truck.entityId())
                 .containsEntry("purpose", "INCIDENT").containsEntry("from", now.minusSeconds(3600).toString())
                 .containsEntry("to", now.toString());
-        assertThat(log).doesNotContain("25.9").doesNotContain("32.6");
+        // Without the times, whose seconds can look like a coordinate.
+        assertThat(log.replaceAll("T[\\d:.]+Z", "")).doesNotContain("25.9").doesNotContain("32.6");
     }
 
     /** A driver that refuses a type does so with an exception. One for each of a day's 8,640 positions took most of the time. */
