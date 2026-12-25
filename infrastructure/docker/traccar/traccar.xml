@@ -12,6 +12,10 @@
     <!-- Enough for reconciliation; UTP holds the history (ADR-013). -->
     <entry key='database.historyDays'>14</entry>
 
+    <!-- By default Traccar confirms a position on arrival and stores it 3 seconds later. A tracker forgets what was
+         confirmed, so a restart lost those seconds. -->
+    <entry key='server.delayAcknowledgement'>true</entry>
+
     <!-- At its default level Traccar logs every position. Coordinates must not reach the log. -->
     <entry key='logger.level'>warning</entry>
 
