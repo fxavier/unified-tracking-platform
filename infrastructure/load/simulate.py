@@ -299,12 +299,12 @@ class Tracker:
         if self.run.route is not self.run.recorded:
             self.run.route[self.entity].append((second * 1000, latitude, longitude))
 
-    def deliver(self):
+    def deliver(self, at_once=50):
         if not self.connection:
             self.connection = connect(self.place.trackers, TRACKER_PORT, self.imei, self.context, self.place.trackers)
         try:
             while self.waiting:
-                some = self.waiting[:50]
+                some = self.waiting[:at_once]
                 send(self.connection, some)
                 del self.waiting[:len(some)]
         except OSError:
@@ -756,7 +756,8 @@ def deliver_day(options, run, admin, trackers):
         for tracker in of_day:
             for second in seconds:
                 tracker.record(second)
-            tracker.deliver()
+        # Traccar confirms a packet after 3 seconds, so one large packet each. This is only the preparation.
+        together(lambda tracker: tracker.deliver(at_once=255), of_day)
         for _ in range(600):
             latest = {p["entityId"]: milliseconds(p["recordedAt"]) for p in patiently(lambda: admin.api("/tracking/latest").json())["positions"]}
             if all(latest.get(tracker.entity, 0) > (seconds[-1] - 2 * options.every) * 1000 for tracker in of_day):

@@ -73,8 +73,8 @@ responses immediately before writing it in the database", which can be read the 
 the real Traccar.
 
 **What it costs:** a packet is confirmed after about 3 seconds instead of at once, and a tracker sends the next only then. Reports
-every 10 seconds are not affected. A backlog is: with 25 positions in a packet, a tracker delivered about 8 per second, so one
-hour at 10-second intervals takes about 45 seconds. A tracker must wait longer than 3 seconds for an answer; check this
+every 10 seconds are not affected. A backlog is: with 50 positions in a packet, a tracker delivered about 16 per second, so one
+hour at 10-second intervals takes about 25 seconds. A tracker must wait longer than 3 seconds for an answer; check this
 setting on the first real one.
 
 **Tried on 25 December 2026** with Traccar alone and 200 connections that send all the time. Each round stops it in the middle of about 4,000
