@@ -468,7 +468,9 @@ class ErasureTests extends HttpTest {
 
         erase(admin, truck, daysAgo(1), null).expectStatus().isAccepted();
         var log = new String(get(admin, "/audit-events").expectBody().returnResult().getResponseBody());
-        assertThat(log).contains("DATA_ERASED", daysAgo(1).toString()).doesNotContain("25.9123").doesNotContain("32.6123");
+        assertThat(log).contains("DATA_ERASED", daysAgo(1).toString());
+        // Without the times, whose seconds can look like a coordinate.
+        assertThat(log.replaceAll("T[\\d:.]+Z", "")).doesNotContain("25.9123").doesNotContain("32.6123");
         send(admin, HttpMethod.DELETE, "/entities/" + truck.entityId(), null).expectStatus().isNoContent();
         get(admin, "/entities/" + truck.entityId()).expectStatus().isNotFound();
     }
