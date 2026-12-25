@@ -28,10 +28,13 @@ Do not start an older version than the one that wrote the list.
    database lacked, the time of the last one, and that all of them are done again. If it says nothing, the database lacked
    none, and nobody was signed out: do step 7 all the same. Compare with step 2: the times must agree.
    - `Organization ... has no administrator`: whoever became one after the restored moment was not a member yet. Agree with the
-     customer who it is to be. UTP demands a second factor of every administrator, but this SQL does not. So first open the person
-     in Keycloak's console (step 7): unless Credentials already shows one (OTP), add "Configure OTP" under Details, Required user
-     actions, and save. It applies when they next sign in, after step 7 has ended all sessions. Then connect to the database `utp` as `utp_owner` (`UTP_DB_OWNER_PASSWORD` in `<env>`), and in one session
-     run the following. The first line is needed, because without it the database shows no members. The last must answer `UPDATE 1`.
+     customer who it is to be. UTP demands a second factor of every administrator, but this SQL does not. So, in this order:
+     1. In Keycloak's console (step 7), open the person. Unless Credentials already shows "Otp", add "Configure OTP" under
+        Details, Required user actions, and save. It applies when they next sign in.
+     2. End all sessions (step 7, first point), and wait 5 minutes: a sign-in from before works that long. Otherwise someone who
+        signed in since step 5 would be administrator with only a password.
+     3. Connect to the database `utp` as `utp_owner` (`UTP_DB_OWNER_PASSWORD` in `<env>`), and in one session run the following.
+        The first line is needed, because without it the database shows no members. The last must answer `UPDATE 1`.
 
      ```sql
      SELECT set_config('app.tenant_id', '<organization>', false);
@@ -106,10 +109,14 @@ that delivers nothing.
 ### By hand, on your own computer
 
 This uses the development environment (`docker compose`, see `CLAUDE.md`), from the root of the repository, in `bash`. Here Traccar
-keeps its data in a volume, not on the database server.
+keeps its data in a volume, not on the database server. Keycloak's console cannot be reached here, so step 7 above is left out.
+
+The whole development environment goes back to step 4, so do nothing else in it meanwhile. The organization you create here stays
+in it afterwards.
 
 1. `docker compose up --build --wait`, and sign in at <http://localhost:8080> as `platform@utp.local` / `platform`. Create an
    organization. Open <http://localhost:8025>, follow the invitation and set a password and second factor.
+   Then sign in again, with the next code: the one you just used for the set-up is refused.
 2. As that administrator: create two vehicles, register a tracker for each (any 15 digits) and assign them. Invite a second
    person (Leitor, all vehicles) and accept in a private window.
 3. After half a minute Traccar knows the trackers. Send a position for each, with the tracker's number as `id`:
@@ -139,10 +146,11 @@ keeps its data in a volume, not on the database server.
 7. **See that it stays closed.** Without Keycloak it cannot finish. `docker compose up -d --no-deps web backend` must fail with
    `dependency backend failed to start`. `docker compose logs backend | grep "stays closed"` finds a line, and
    <http://localhost:8080> does not answer.
-8. **Start:** `docker compose up --wait`, then `docker compose logs backend | grep -i "removals"`. It says that all are done again.
+8. **Start:** `docker compose up --wait`, then `docker compose logs backend | grep -i "removals"`. Other lines show up too, also from
+   the failed start. The last one from `RestoredDatabase` must say that all removals are done again.
 9. **Check:** sign in as the administrator, which you have to do again. The second person is not under Membros, and when they sign
    in they belong to no organization. The erased vehicle has no position on the map and no history; the other one has. Auditoria
    shows "Base de dados restaurada" twice. Half a minute later the erasure under Privacidade is finished again.
-10. `docker compose restart backend`: UTP opens at once, and the log says nothing new about removals.
+10. `docker compose restart backend`: UTP opens after about 15 seconds, and the log says nothing new about removals.
 11. Clean up: `docker compose exec db psql -U utp_owner -d postgres -c 'DROP DATABASE utp_lost' -c 'DROP DATABASE keycloak_lost'`,
     `rm -r /tmp/utp-restore`, `docker compose down`.
