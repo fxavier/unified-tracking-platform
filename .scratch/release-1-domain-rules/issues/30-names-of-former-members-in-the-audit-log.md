@@ -31,7 +31,7 @@ Tests, in the order of the criteria:
 5. `MemberTests.theLongestNameStopsNobody`, and for UTP's staff `SupportAccessTests.theLongestNameStopsNoStaff`
 6. `KeycloakTests.theWebAppsTokenCarriesThePersonsName`, which signs in to the real Keycloak as the web app does
 7. The name is a column of the record: `RetentionTests.auditRecordsGoAfterTwoYearsAndTheApplicationCannotDeleteOthers`, `MemberTests.eachRoleCanDoOnlyWhatItAllows`, `SupportAccessTests.aGrantLastsADayAndAllowsLookingOnly`, `TenantIsolationTests`
-8. No automated test: the web app has none. It builds; it was not seen in a browser.
+8. No automated test: the web app has none. Checked in a browser, see below.
 
 Why a name in each record, and not one stored on removal: it needs no answer from Keycloak when someone is removed, and it still works when the account was deleted first. The name goes with its record, without a second thing to expire. No later name can appear. The price is that the name is repeated.
 
@@ -56,3 +56,5 @@ Full backend run on 2026-12-24: 216 tests, no failures. A first full run had one
 - An outdated comment in `TenantFilter`.
 
 The full run above was before `main` and ticket 33 were merged in and before these fixes. After them ran `SupportAccessTests`, `MemberTests`, `InvitationTests`, `SuspensionTests`, `RetentionTests`, `CrossingAlertTests`, `TenantIsolationTests` and `ModularityTests`: 80 tests, no failures. The web app builds; the page was not seen in a browser. The full run is left to CI.
+
+2026-12-25: The orchestrator checked the audit page in a browser with the real Keycloak, also at 390 px: a person who joined and was removed keeps their name, the identifier opens with the keyboard, an older entry of someone who left shows "Nome desconhecido", and a member list that fails shows an error.
