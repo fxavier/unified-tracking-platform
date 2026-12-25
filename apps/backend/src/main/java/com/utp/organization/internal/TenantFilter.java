@@ -69,7 +69,7 @@ class TenantFilter extends OncePerRequestFilter {
             return;
         }
 
-        // The role of UTP's staff makes the audit record their name.
+        // The role of UTP's staff makes the audit record name them as staff and not as a member.
         var authorities = new HashSet<>(AuthorityUtils.createAuthorityList(person.permissions()));
         if (!TokenClaims.organizations(jwt).contains(organizationId)) {
             authorities.addAll(token.getAuthorities());
