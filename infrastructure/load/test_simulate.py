@@ -1,5 +1,5 @@
 """What the simulator refuses and when it fails. Needs nothing running: python3 -m unittest discover infrastructure/load"""
-import contextlib, http.server, io, json, struct, threading, unittest
+import contextlib, http.server, io, json, struct, threading, time, unittest, unittest.mock
 
 import simulate
 from simulate import Refused, Run
@@ -86,6 +86,18 @@ class Redirects(unittest.TestCase):
         with site({"/next": (200, {}, "here")}) as chosen:
             chosen.answers["/"] = (302, {"Location": "/next", "Set-Cookie": "a=b; Path=/"}, "")
             self.assertEqual(simulate.Browser(simulate.target(chosen.origin)).open("/").body, b"here")
+
+    def test_does_not_send_on_a_connection_that_was_idle_for_long(self):
+        """The server closes one without notice, and only a GET is ever repeated."""
+        class Impatient(Site):
+            protocol_version, timeout = "HTTP/1.1", 0.2
+            do_POST = Site.do_GET
+        with site({"/": (200, {}, "{}")}) as server, unittest.mock.patch.object(simulate, "IDLE", 0.1):
+            server.RequestHandlerClass = Impatient
+            browser = simulate.Browser(simulate.target(server.origin))
+            for _ in range(2):
+                self.assertEqual(browser.open("/", method="POST").text, "{}")
+                time.sleep(0.5)
 
     def test_refuses_a_tunnel_or_a_name_that_leads_to_another_installation(self):
         with site({}) as chosen:

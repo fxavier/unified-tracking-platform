@@ -17,6 +17,7 @@ DAY_OF_HISTORY = 0.5
 TRACKER_PORT = 5027
 # Of the local environment. In staging, a tunnel to the mailbox that the machine sends to.
 MAILBOX = 8025
+IDLE = 60  # seconds after which a connection is not used again. Caddy closes them after 5 minutes
 ZONE = "Zona"
 # The western edge of the geofence, a meridian: which side a position is on needs no geometry.
 GATE = 32.5
@@ -101,7 +102,7 @@ class Browser:
     """One person's. It keeps cookies and never leaves the target, also when an answer or an email points elsewhere."""
 
     def __init__(self, place):
-        self.place, self.cookies, self.connection = place, {}, None
+        self.place, self.cookies, self.connection, self.used_at = place, {}, None, 0
 
     def open(self, address, form=None, body=None, method=None, headers=None):
         """Follows redirects, except the one that brings the browser back to the web app with a code."""
@@ -130,6 +131,9 @@ class Browser:
             body, headers["Content-Type"] = urllib.parse.urlencode(form), "application/x-www-form-urlencoded"
         elif body is not None:
             body, headers["Content-Type"] = json.dumps(body), "application/json"
+        if self.connection and time.monotonic() - self.used_at > IDLE:
+            self.connection.close()
+            self.connection = None
         while True:
             reused = self.connection is not None
             if not reused:
@@ -139,6 +143,7 @@ class Browser:
                 self.connection.request(method, path, body, headers)
                 response = self.connection.getresponse()
                 content = response.read()
+                self.used_at = time.monotonic()
                 break
             except (OSError, http.client.HTTPException) as e:
                 self.connection.close()
