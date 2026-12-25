@@ -60,6 +60,12 @@ public class EntitySettings {
         return found.getFirst();
     }
 
+    public void requireExisting(UUID entityId) {
+        if (jdbc.sql("SELECT id FROM tracked_entity WHERE id = ?").param(entityId).query(UUID.class).optional().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+    }
+
     public String name(UUID entityId) {
         return jdbc.sql("SELECT name FROM tracked_entity WHERE id = ?").param(entityId).query(String.class).single();
     }

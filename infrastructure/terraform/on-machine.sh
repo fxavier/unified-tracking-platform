@@ -18,10 +18,30 @@ secret() { aws secretsmanager get-secret-value --secret-id "$(setting "$1")" --q
 stack=$(secret stack_secret)
 password() { jq -er ".$1" <<< "$stack"; }
 
+# After a restore UTP uses another database than Terraform knows (docs/runbooks/restore.md). Never go back to the old one unnoticed.
+present=$(sed -nE 's|^UTP_DB_URL=jdbc:postgresql://([^:/?]+).*|\1|p' "$ENV_FILE" 2> /dev/null || true)
+if [ -n "$present" ] && [ "$present" != "$(setting database)" ]; then
+    echo "UTP uses the database $present, but $SETTINGS names $(setting database). Nothing was changed. Follow \"After a restore on AWS\" in docs/runbooks/restore.md." >&2
+    exit 1
+fi
+
 curl -sf "https://truststore.pki.rds.amazonaws.com/$AWS_DEFAULT_REGION/$AWS_DEFAULT_REGION-bundle.pem" -o "$ETC/database-ca.pem"
 secret certificate_secret > "$ETC/tracker.pem"
 chown 99 "$ETC/tracker.pem" # The proxy's user.
 aws s3 sync --only-show-errors "s3://$(setting map_bucket)" "$ETC/map"
+# The list of removals (ADR-0022). What a lost machine had comes back before UTP starts, and each new entry leaves within a
+# minute. User 1000 is the backend, which notices by the file "copied" when that stops.
+REMOVALS=/var/lib/utp/removals; removals_bucket=$(setting removals_bucket)
+mkdir -p "$REMOVALS"
+aws s3 sync --only-show-errors "s3://$removals_bucket" "$REMOVALS"
+chown -R 1000:1000 "$REMOVALS"; chmod 755 /var/lib/utp; chmod 700 "$REMOVALS"
+copy_removals="aws s3 sync --only-show-errors --exclude '*' --include '*.json' $REMOVALS s3://$removals_bucket"
+cat > /etc/cron.d/utp-removals <<CRON
+PATH=/usr/bin:/bin:/snap/bin
+AWS_DEFAULT_REGION=$AWS_DEFAULT_REGION
+* * * * * root $copy_removals && touch $REMOVALS/copied || logger -t utp-removals -p user.err "The list of removals was not copied"
+CRON
+chmod 644 /etc/cron.d/utp-removals
 chmod 755 "$ETC" "$ETC/map"; chmod 644 "$ETC/database-ca.pem" "$ETC"/map/*
 
 database=$(setting database); domain=$(setting domain)
@@ -41,6 +61,9 @@ UTP_SMTP_PORT=587
 UTP_MAIL_FROM=$(setting mail_from)
 UTP_MAP_DIR=$ETC/map
 UTP_TRACKER_PEM=$ETC/tracker.pem
+UTP_REMOVALS_DIR=$REMOVALS
+UTP_LOG_GROUP=$(jq -r '.log_group // empty' <<< "$settings")
+UTP_LOG_REGION=$AWS_DEFAULT_REGION
 ENV
 } > "$ENV_FILE"
 
@@ -69,4 +92,5 @@ fi
 
 "$PRODUCTION/deploy.sh" "$ENV_FILE" "$COMMIT"
 psql utp_app "$(password UTP_DB_APP_PASSWORD)" utp < "$PRODUCTION/check-database.sql"
+bash -c "$copy_removals" # Fails here, and not unnoticed, when the machine may not write to the bucket.
 docker image prune -af --filter until=720h > /dev/null

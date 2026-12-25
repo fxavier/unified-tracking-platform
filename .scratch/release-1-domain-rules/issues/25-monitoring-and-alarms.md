@@ -17,3 +17,12 @@
 - [ ] "No positions" does not fire at night or while no tracker is registered
 - [ ] Each alarm links to a short runbook: what it means, what to check, what to do
 - [ ] Logs are structured, are kept for a limited time, and contain no coordinates, tokens or email addresses. An automated check covers coordinates
+
+## Comments
+
+2026-12-25: Ticket 36 built all that needs no AWS account: the check in the backend, the alarms in Terraform, the runbook `docs/runbooks/alarms.md` and the check for private data in the logs. What is left here:
+
+- The address, as `alarm_email` in `terraform.tfvars`. Then a plan for the owner to approve, and a deployment, which starts sending the backend's log to CloudWatch. AWS sends two messages to the address, and both have to be confirmed.
+- Triggering each alarm in staging, and seeing it arrive and end.
+- To look at in particular, because only AWS can show it: whether the alarm `backup` ends after the first night (it counts the event RDS-EVENT-0002 with a rule that has no target), whether the metric filters read the numbers, and whether Docker may write to the log group.
+- The alarm for a failed restore test, once there is one.

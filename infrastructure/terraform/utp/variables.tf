@@ -13,6 +13,12 @@ variable "platform_email" {
   type        = string
 }
 
+variable "alarm_email" {
+  description = "Told about every alarm. Kept out of what Terraform prints, and out of the repository."
+  type        = string
+  sensitive   = true
+}
+
 variable "machine_type" {
   description = "Must be x86, like the images. The whole stack needs more than 4 GB."
   type        = string

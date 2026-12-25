@@ -71,6 +71,9 @@ services:
       UTP_TRACCAR_URL: http://traccar:8082
       UTP_TRACCAR_TOKEN: utp-traccar-service-token
       UTP_SMTP_HOST: mail
+      UTP_REMOVALS_DIR: /removals
+    volumes:
+      - removals:/removals
     ports: ["127.0.0.1:8081:8080"]
     depends_on:
       db: { condition: service_healthy }
@@ -91,4 +94,5 @@ services:
 
 volumes:
   db:
+  removals:
   traccar:

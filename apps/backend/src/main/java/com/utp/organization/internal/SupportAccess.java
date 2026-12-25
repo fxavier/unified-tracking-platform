@@ -11,6 +11,9 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import com.utp.audit.Audit;
+import com.utp.audit.Removal;
+import com.utp.audit.Removals;
+import com.utp.audit.RepeatableRemoval;
 import com.utp.organization.CurrentMember;
 import com.utp.organization.Tenant;
 import org.springframework.http.HttpStatus;
@@ -21,7 +24,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** Lets UTP's own staff look at one organization for a short time, after its administrator has agreed (ADR-0020). */
 @Service
-class SupportAccess {
+class SupportAccess implements RepeatableRemoval {
 
     static final Set<String> PERMISSIONS = Set.of("fleet:read", "tracking:read", "tracking:read_history",
             "geofence:read", "alerts:read", "reports:read");
@@ -42,12 +45,19 @@ class SupportAccess {
     /** These record each request themselves, with its period and purpose. */
     private static final Pattern AUDITED_ELSEWHERE = Pattern.compile("/api/v1/(reports/trips|tracking/entities/[^/]+/history)");
 
+    private static final String KIND = "SUPPORT";
+
+    record End(Instant endedAt) {
+    }
+
     private final JdbcClient jdbc;
     private final TransactionTemplate transaction;
     private final Audit audit;
     private final Clock clock;
+    private final Removals removals;
 
-    SupportAccess(JdbcClient jdbc, TransactionTemplate transaction, Audit audit, Clock clock) {
+    SupportAccess(JdbcClient jdbc, TransactionTemplate transaction, Audit audit, Clock clock, Removals removals) {
+        this.removals = removals;
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.audit = audit;
@@ -74,11 +84,31 @@ class SupportAccess {
 
     void end() {
         transaction.executeWithoutResult(status -> {
-            var now = Timestamp.from(clock.instant());
-            if (jdbc.sql("UPDATE support_grant SET expires_at = greatest(granted_at, ?) WHERE expires_at > ?").params(now, now).update() > 0) {
+            var now = clock.instant();
+            var ended = jdbc.sql("SELECT id FROM support_grant WHERE expires_at > ? FOR UPDATE").param(Timestamp.from(now)).query(UUID.class).list();
+            ended.forEach(id -> {
+                end(id, now);
+                removals.record(Tenant.id(), KIND, id, new End(now));
+            });
+            if (!ended.isEmpty()) {
                 audit.record(Tenant.id(), CurrentMember.get().userId(), "SUPPORT_ACCESS_ENDED");
             }
         });
+    }
+
+    private boolean end(UUID id, Instant at) {
+        return jdbc.sql("UPDATE support_grant SET expires_at = greatest(granted_at, :at) WHERE id = :id AND expires_at > greatest(granted_at, :at)")
+                .param("at", Timestamp.from(at)).param("id", id).update() == 1;
+    }
+
+    @Override
+    public String kind() {
+        return KIND;
+    }
+
+    @Override
+    public boolean repeat(Removal removal) {
+        return end(removal.subject(), removals.state(removal, End.class).endedAt());
     }
 
     /** Refuses whatever is not a look at something staff may see, and records the look before it happens. */

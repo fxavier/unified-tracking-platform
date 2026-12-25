@@ -21,6 +21,8 @@ resource "aws_ssm_parameter" "settings" {
     stack_secret       = aws_secretsmanager_secret.stack.arn
     certificate_secret = aws_secretsmanager_secret.tracker_certificate.arn
     map_bucket         = aws_s3_bucket.map.id
+    removals_bucket    = aws_s3_bucket.removals.id
+    log_group          = aws_cloudwatch_log_group.backend.name
   })
 }
 

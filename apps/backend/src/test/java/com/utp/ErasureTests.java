@@ -346,12 +346,33 @@ class ErasureTests extends HttpTest {
             var waiting = new ArrayList<Future<?>>();
             transactions.executeWithoutResult(status -> {
                 locks.entity(UUID.fromString(truck.entityId()));
-                waiting.add(threads.submit(() -> export(admin, truck, daysAgo(1))));
                 waiting.add(threads.submit(() -> send(admin, HttpMethod.DELETE, "/entities/" + truck.entityId(), null).expectStatus().isNoContent()));
                 assertThatThrownBy(() -> waiting.get(0).get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                waiting.add(threads.submit(() -> requestExport(admin, truck, daysAgo(1)).expectStatus().isNotFound()));
                 assertThatThrownBy(() -> waiting.get(1).get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
             });
-            waiting.get(1).get(10, TimeUnit.SECONDS);
+            for (var request : waiting) {
+                request.get(10, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    @Test
+    void anExportThatCameFirstIsMadeBeforeTheEntityIsDeleted() throws Exception {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var waiting = new ArrayList<Future<?>>();
+            transactions.executeWithoutResult(status -> {
+                locks.entity(UUID.fromString(truck.entityId()));
+                waiting.add(threads.submit(() -> requestExport(admin, truck, daysAgo(1)).expectStatus().isCreated()));
+                assertThatThrownBy(() -> waiting.get(0).get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                waiting.add(threads.submit(() -> send(admin, HttpMethod.DELETE, "/entities/" + truck.entityId(), null).expectStatus().isNoContent()));
+                assertThatThrownBy(() -> waiting.get(1).get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            });
+            for (var request : waiting) {
+                request.get(10, TimeUnit.SECONDS);
+            }
         }
     }
 
@@ -468,7 +489,9 @@ class ErasureTests extends HttpTest {
 
         erase(admin, truck, daysAgo(1), null).expectStatus().isAccepted();
         var log = new String(get(admin, "/audit-events").expectBody().returnResult().getResponseBody());
-        assertThat(log).contains("DATA_ERASED", daysAgo(1).toString()).doesNotContain("25.9123").doesNotContain("32.6123");
+        assertThat(log).contains("DATA_ERASED", daysAgo(1).toString());
+        // Without the times, whose seconds can look like a coordinate.
+        assertThat(log.replaceAll("T[\\d:.]+Z", "")).doesNotContain("25.9123").doesNotContain("32.6123");
         send(admin, HttpMethod.DELETE, "/entities/" + truck.entityId(), null).expectStatus().isNoContent();
         get(admin, "/entities/" + truck.entityId()).expectStatus().isNotFound();
     }
@@ -498,8 +521,12 @@ class ErasureTests extends HttpTest {
     }
 
     private String export(Session admin, Tracked truck, Instant from) {
-        return read(post(admin, "/exports", Map.of("entityId", truck.entityId(), "kind", "HISTORY", "from", from.toString(),
-                "to", from.plusSeconds(3600).toString(), "purpose", "PRIVACY_REQUEST")).expectStatus().isCreated(), "$.path");
+        return read(requestExport(admin, truck, from).expectStatus().isCreated(), "$.path");
+    }
+
+    private RestTestClient.ResponseSpec requestExport(Session admin, Tracked truck, Instant from) {
+        return post(admin, "/exports", Map.of("entityId", truck.entityId(), "kind", "HISTORY", "from", from.toString(),
+                "to", from.plusSeconds(3600).toString(), "purpose", "PRIVACY_REQUEST"));
     }
 
     private RestTestClient.ResponseSpec download(String path) {
