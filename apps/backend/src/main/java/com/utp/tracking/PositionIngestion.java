@@ -89,6 +89,14 @@ public class PositionIngestion {
         return fresh;
     }
 
+    /** Whether it had reached UTP before, which could not use it then. Within the organization that has the source. */
+    public boolean wasQuarantined(UUID sourceId, IncomingPosition position) {
+        return transaction.execute(status -> jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM position_quarantine WHERE source_id = ? AND recorded_at = ? AND event_id = ?)
+                        """)
+                .params(sourceId, Timestamp.from(position.recordedAt()), position.eventId()).query(Boolean.class).single());
+    }
+
     /** @param lastReport when the tracker last reported, whether or not UTP can use or already has what it sent */
     private Outcome store(UUID sourceId, String externalId, List<IncomingPosition> batch, Optional<Instant> lastReport) {
         var now = clock.instant();

@@ -159,6 +159,22 @@ class MonitoringTests extends HttpTest {
         assertThat(check()).containsEntry("missingPositions", 0L).containsEntry("missing", 0L);
     }
 
+    /** Traccar forwarded it at once. Only the assignment was missing. */
+    @Test
+    void aPositionThatWaitedInQuarantineWasNotMissing() {
+        var admin = newOrganization();
+        var imei = imei();
+        String source = read(post(admin, "/sources", Map.of("externalId", imei)).expectStatus().isCreated(), "$.id");
+        after(Duration.ofMinutes(10));
+        var at = now().minus(Duration.ofMinutes(5));
+        report(imei, at, -25.95, 32.6, Map.of()).expectStatus().isNoContent();
+        TRACCAR.received(imei, at, at, -25.95, 32.6);
+        assertThat(check()).containsEntry("quarantined", 1L);
+        assign(admin, source, vehicle(admin, "AAA-1"), at.minusSeconds(60).toString()).expectStatus().isCreated();
+        reconcile();
+        assertThat(check()).containsEntry("stored", 1L).containsEntry("missing", 0L).containsEntry("missingPositions", 0L);
+    }
+
     @Test
     void whetherPositionsAreMissingIsUnknownWithoutReconciliation() {
         TRACCAR.down = true;

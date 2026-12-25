@@ -119,7 +119,10 @@ class TraccarSync {
             for (int i = 0; i < positions.size(); i += BATCH) {
                 var fresh = ingestion.ingest(positions.subList(i, Math.min(i + BATCH, positions.size())));
                 found += fresh.size();
-                missing.increment(fresh.stream().filter(position -> position.reportedAt().isBefore(to.minus(FORWARDING_TAKES))).count());
+                missing.increment(Tenant.callAs(source.get().organizationId(), () -> fresh.stream()
+                        .filter(position -> position.reportedAt().isBefore(to.minus(FORWARDING_TAKES)))
+                        // Forwarded, but its tracker was assigned only later.
+                        .filter(position -> !ingestion.wasQuarantined(source.get().sourceId(), position)).count()));
             }
         }
         if (found > 0) {
