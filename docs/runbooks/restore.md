@@ -28,7 +28,9 @@ Do not start an older version than the one that wrote the list.
    database lacked, the time of the last one, and that all of them are done again. If it says nothing, the database lacked
    none, and nobody was signed out: do step 7 all the same. Compare with step 2: the times must agree.
    - `Organization ... has no administrator`: whoever became one after the restored moment was not a member yet. Agree with the
-     customer who it is to be. Connect to the database `utp` as `utp_owner` (`UTP_DB_OWNER_PASSWORD` in `<env>`), and in one session
+     customer who it is to be. UTP demands a second factor of every administrator, but this SQL does not. So first open the person
+     in Keycloak's console (step 7): unless Credentials already shows one (OTP), add "Configure OTP" under Details, Required user
+     actions, and save. It applies when they next sign in, after step 7 has ended all sessions. Then connect to the database `utp` as `utp_owner` (`UTP_DB_OWNER_PASSWORD` in `<env>`), and in one session
      run the following. The first line is needed, because without it the database shows no members. The last must answer `UPDATE 1`.
 
      ```sql
