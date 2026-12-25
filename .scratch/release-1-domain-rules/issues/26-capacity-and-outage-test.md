@@ -21,3 +21,9 @@
 2026-12-25: The command is `infrastructure/load/simulate.py` (ticket 35), and `docs/capacity.md` says what staging needs for it. Look closely at the database outage: Traccar shares the server with UTP there, and confirms positions that it cannot store. If it also restarts meanwhile, they are lost.
 
 2026-12-25: Settle ticket 38 with this test: the 24-hour history missed its target in one local run.
+
+2026-12-25: Three small points in `infrastructure/load/simulate.py`, to settle before the run in staging:
+
+- `revoke()` stops at the first revocation that fails for good. The other trackers then stay active, and the original error is hidden.
+- An answer that is not JSON during the preparation ends the program with 2 (refused) instead of 1 (failed).
+- The answer to a request for trips is not checked to be JSON, as a history is.

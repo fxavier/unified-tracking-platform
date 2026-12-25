@@ -29,12 +29,12 @@
 What the simulator found, all fixed here:
 
 - Reading a history threw one exception for each position (`HistoryTests.readingAHistoryDoesNotThrowForEachPosition`).
-- The backlog of one tracker took the database connections that members need (`TrackingTests.membersCanLookWhileManyPositionsOfOneTrackerWait`).
+- The backlog of one tracker took the database connections that members need (`TrackingTests.membersCanLookWhileManyPositionsOfOneTrackerWait`, `aPositionThatWaitsTooLongIsRefusedSoThatTraccarSendsItAgain`).
 - A restart of Traccar lost the last 3 seconds of positions (`TraccarTests.confirmsAPositionOnlyOnceItIsStored`). Locally, its H2 database lost a few more when it stopped.
 
 Decisions:
 
-- Traccar's forwarded positions get only as many places as half of the database connections (a crossing briefly needs a second connection for its alert). What waits longer than 3 seconds gets a 503, and Traccar sends it again. All organizations share the places. The number of connections stays 10.
+- Traccar's forwarded positions get only as many places as half of the database connections (one that raises or ends an alert briefly needs a second connection). What waits longer than 3 seconds gets a 503, and Traccar sends it again. All organizations share the places. The number of connections stays 10.
 - `server.delayAcknowledgement` is on, in production too. A packet is confirmed after about 3 seconds, so a backlog arrives more slowly.
 - Two of the 20 members get alert emails; the others have them switched off.
 - Times are not judged from 10 seconds before an outage until 30 seconds after it. Losses and duplicates always are.

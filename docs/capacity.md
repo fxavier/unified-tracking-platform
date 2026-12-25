@@ -54,8 +54,8 @@ Staging needs these too (ticket 26 has not tried this yet):
 - **A tracker's backlog kept members out** (fixed in ticket 35). Positions of one tracker wait for each other, and each held one
   of the 10 database connections while it waited: 8 of 10 were seen doing so. Members then got errors. Positions
   forwarded by Traccar now get only as many places as half of the connections, and what waits longer than 3 seconds is refused and tried
-  again by Traccar, which itself waits 5 (`client.readTimeout`). It is not a strict half: a position that crosses a geofence
-  needs a second connection for a moment, to write the alert.
+  again by Traccar, which itself waits 5 (`client.readTimeout`). It is not a strict half: a position that raises or ends an
+  alert needs a second connection for a moment, to write it.
 - **A restart of Traccar lost about 3 seconds of positions** (fixed in ticket 35): 35 of 2,680. The next reconciliation could not
   find them. See "What a restart of Traccar can lose".
 - **Traccar holds every position for 3 seconds** in case an older one follows, so about 3 of the 10 seconds are gone before UTP

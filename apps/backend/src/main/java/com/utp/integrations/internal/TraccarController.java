@@ -22,8 +22,8 @@ class TraccarController {
     /**
      * Traccar forwards all that a tracker delivers at once, and positions of one tracker wait for each other. Only as many as
      * half of the database connections may do so, or none would be left for members. This is not a strict half: a position
-     * that crosses a geofence needs a second connection for a moment, because the alert is written in a transaction of its
-     * own while the first is still held. All organizations share these places.
+     * that raises or ends an alert needs a second connection for a moment, because the alert is written in a transaction of
+     * its own while the first is still held. All organizations share these places.
      */
     private final Semaphore places;
 

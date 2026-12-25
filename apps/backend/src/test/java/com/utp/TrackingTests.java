@@ -8,7 +8,9 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
@@ -66,6 +68,30 @@ class TrackingTests extends HttpTest {
             }
         }
         assertThat(HttpTest.<List<?>>read(history(ana, truck.entityId(), now.minusSeconds(60), now.plusSeconds(1), "OPERATIONS"), "$")).hasSize(30);
+    }
+
+    /** Traccar repeats what is refused, but takes no answer after 5 seconds. */
+    @Test
+    void aPositionThatWaitsTooLongIsRefusedSoThatTraccarSendsItAgain() throws Exception {
+        var ana = newOrganization();
+        var truck = trackedVehicle(ana);
+        var now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        try (var senders = Executors.newVirtualThreadPerTaskExecutor(); var other = POSTGRES.createConnection("")) {
+            var holding = other.prepareStatement("SELECT pg_advisory_lock(hashtextextended('source ' || ?, 0))");
+            holding.setString(1, truck.imei());
+            holding.execute();
+            var answers = new ExecutorCompletionService<Integer>(senders);
+            // One more than there are places.
+            IntStream.range(0, 6).forEach(i -> answers.submit(() -> report(truck.imei(), now.minusSeconds(i), -25.91, 32.61, Map.of())
+                    .returnResult(Void.class).getStatus().value()));
+            var first = answers.poll(4500, TimeUnit.MILLISECONDS);
+            assertThat(first).as("an answer before Traccar gives up").isNotNull();
+            assertThat(first.get()).isEqualTo(503);
+            other.createStatement().execute("SELECT pg_advisory_unlock_all()");
+            for (int i = 0; i < 5; i++) {
+                assertThat(answers.take().get()).isEqualTo(204);
+            }
+        }
     }
 
     @Test
