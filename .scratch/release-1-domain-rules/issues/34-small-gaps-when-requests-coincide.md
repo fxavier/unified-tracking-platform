@@ -11,8 +11,10 @@ Known and accepted for the pilot. They need requests that coincide, or arise aro
 
 **Blocked by:** None
 
-**Status:** needs-triage
+**Status:** wontfix
 
 ## Comments
 
 2026-12-24: Found in the last reviews of pull request #1.
+
+2026-12-25: The owner decided on 2026-12-24 to accept these gaps for the pilot. Reopen this ticket after the pilot if one of them is seen in practice.
