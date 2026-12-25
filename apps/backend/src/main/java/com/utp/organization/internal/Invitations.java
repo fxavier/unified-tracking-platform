@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import com.utp.audit.Audit;
 import com.utp.audit.ExpiringData;
+import com.utp.organization.Emails;
 import com.utp.organization.IdentityProvider;
 import com.utp.organization.MemberAccess;
 import com.utp.organization.Role;
@@ -19,7 +20,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -52,13 +52,13 @@ class Invitations {
     private final Audit audit;
     private final TransactionTemplate transaction;
     private final JdbcClient jdbc;
-    private final JavaMailSender mail;
+    private final Emails emails;
     private final Clock clock;
     private final String from;
     private final String publicUrl;
 
     Invitations(MemberRepository members, MemberAccess access, OrganizationRepository organizations, IdentityProvider identities, Audit audit,
-            TransactionTemplate transaction, JdbcClient jdbc, JavaMailSender mail, Clock clock,
+            TransactionTemplate transaction, JdbcClient jdbc, Emails emails, Clock clock,
             @Value("${utp.mail-from}") String from, @Value("${utp.public-url}") String publicUrl) {
         this.members = members;
         this.access = access;
@@ -67,7 +67,7 @@ class Invitations {
         this.audit = audit;
         this.transaction = transaction;
         this.jdbc = jdbc;
-        this.mail = mail;
+        this.emails = emails;
         this.clock = clock;
         this.from = from;
         this.publicUrl = publicUrl;
@@ -93,7 +93,7 @@ class Invitations {
         if (account.withoutPassword()) {
             identities.sendPasswordLink(account.id(), key == null ? link : link + "&key=" + key);
         } else {
-            mail.send(message(organizationName, email, link));
+            emails.send(message(organizationName, email, link));
         }
         return new Invitation(account.id(), key, email, firstName + " " + lastName, role,
                 allEntities || role == Role.ADMIN);

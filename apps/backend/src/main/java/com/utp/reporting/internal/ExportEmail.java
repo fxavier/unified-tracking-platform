@@ -4,13 +4,12 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
+import com.utp.organization.Emails;
 import com.utp.organization.IdentityProvider;
 import com.utp.organization.Organizations;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -20,15 +19,15 @@ class ExportEmail {
 
     private final Organizations organizations;
     private final IdentityProvider identities;
-    private final JavaMailSender mail;
+    private final Emails emails;
     private final String from;
     private final String publicUrl;
 
-    ExportEmail(Organizations organizations, IdentityProvider identities, JavaMailSender mail,
+    ExportEmail(Organizations organizations, IdentityProvider identities, Emails emails,
             @Value("${utp.mail-from}") String from, @Value("${utp.public-url}") String publicUrl) {
         this.organizations = organizations;
         this.identities = identities;
-        this.mail = mail;
+        this.emails = emails;
         this.from = from;
         this.publicUrl = publicUrl;
     }
@@ -59,12 +58,6 @@ class ExportEmail {
                 A ligação foi criada só para si e funciona até %s, enquanto for administrador da organização. \
                 Quem a tiver pode usá-la, por isso não a reencaminhe.
                 """.formatted(entity, time.format(start), time.format(end), publicUrl, link.path(), time.format(link.expiresAt())));
-        try {
-            mail.send(message);
-        } catch (MailException e) {
-            // It may quote the address. If undoing the export fails too, Spring logs this before PrivateFailures sees it.
-            var cause = e.getCause() == null ? "" : ", caused by " + e.getCause().getClass().getSimpleName();
-            throw new IllegalStateException("The export was not sent: " + e.getClass().getSimpleName() + cause);
-        }
+        emails.send(message);
     }
 }

@@ -9,17 +9,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpMethod;
-import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.test.web.servlet.client.RestTestClient;
-import org.springframework.transaction.support.TransactionTemplate;
 
 class SuspensionTests extends HttpTest {
 
@@ -195,32 +188,16 @@ class SuspensionTests extends HttpTest {
         assertThat(HttpTest.<List<String>>read(get(admin, "/audit-events"), "$.items[*].action")).doesNotContain("TRIPS_EXPORTED");
     }
 
-    /** Spring then logs the first failure itself, with everything it says. Every test fails if an address is logged. */
     @Test
     void anExportThatCannotBeDeliveredOrUndoneNamesNobodyInTheLog() {
         var admin = newOrganization();
         vehicle(admin, "MZ-5");
         suspend(admin);
         mailbox.refused.add(identities.people.get(admin.userId()).email());
-        var owner = JdbcClient.create(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()));
-        // The export's transaction loses its connection, so it cannot be rolled back.
-        mailbox.beforeRefusal = () -> owner.sql("""
-                SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
-                WHERE datname = current_database() AND usename = 'utp_app' AND state = 'idle in transaction'
-                """).query(Boolean.class).list();
-        var log = new ListAppender<ILoggingEvent>();
-        log.start();
-        var spring = (Logger) LoggerFactory.getLogger(TransactionTemplate.class);
-        spring.addAppender(log);
-        try {
-            platform(admin, "/exports", Map.of("entity", "MZ-5", "kind", "TRIPS", "from", now().minusSeconds(60).toString(), "to", now().toString()))
-                    .expectStatus().is5xxServerError();
-        } finally {
-            spring.detachAppender(log);
-            mailbox.beforeRefusal = () -> { };
-        }
-        assertThat(log.list).extracting(line -> line.getThrowableProxy().getMessage())
-                .containsExactly("The export was not sent: MailSendException");
+        assertThat(failuresThatCannotBeUndone(() ->
+                platform(admin, "/exports", Map.of("entity", "MZ-5", "kind", "TRIPS", "from", now().minusSeconds(60).toString(), "to", now().toString()))
+                        .expectStatus().is5xxServerError()))
+                .containsExactly("MailSendException");
     }
 
     @Test

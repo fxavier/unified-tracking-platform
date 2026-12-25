@@ -8,6 +8,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.mail.SimpleMailMessage;
@@ -125,7 +126,8 @@ class AlertEmailTests extends HttpTest {
         var manager = member(admin, "MANAGER", true);
         mailbox.refused.add(address(manager));
         lowBattery(truck);
-        sendEmails();
+        assertThat(logged("com.utp.alerts.internal.AlertEmails", this::sendEmails)).extracting(ILoggingEvent::getFormattedMessage)
+                .singleElement().asString().endsWith(" was not sent: MailSendException");
         sendEmails();
         assertThat(inbox(admin)).hasSize(1);
         assertThat(inbox(manager)).isEmpty();
@@ -138,6 +140,20 @@ class AlertEmailTests extends HttpTest {
         sendEmails();
         assertThat(inbox(admin)).hasSize(1);
         assertThat(inbox(manager)).hasSize(1);
+    }
+
+    @Test
+    void aFailedDeliveryThatCannotBeUndoneNamesNobodyInTheLog() {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        mailbox.refused.add(address(admin));
+        lowBattery(truck);
+        assertThat(failuresThatCannotBeUndone(this::sendEmails)).containsExactly("MailSendException");
+
+        mailbox.refused.clear();
+        clock.advance(Duration.ofMinutes(6));
+        sendEmails();
+        assertThat(inbox(admin)).hasSize(1);
     }
 
     @Test
