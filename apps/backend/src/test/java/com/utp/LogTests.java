@@ -2,10 +2,20 @@ package com.utp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.client.HttpClientErrorException;
 
 /** Every test fails if the backend logged something private during it; see HttpTest. This proves that it would be noticed. */
 class LogTests extends HttpTest {
@@ -22,9 +32,41 @@ class LogTests extends HttpTest {
         assertThat(LogWatch.takeFound()).hasSize(1);
     }
 
+    /** What the mail server or Keycloak answered may name the person. UTP still says what kind of failure it was. */
+    @Test
+    void failuresOfOtherSystemsAreNotQuoted() {
+        var admin = newOrganization();
+        identities.afterRename = () -> {
+            throw HttpClientErrorException.create("400 Bad Request: \"ana@example.com\"", HttpStatus.BAD_REQUEST, "Bad Request",
+                    HttpHeaders.EMPTY, new byte[0], null);
+        };
+        var log = new ListAppender<ILoggingEvent>();
+        log.start();
+        var root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        root.addAppender(log);
+        try {
+            String path = read(patch(admin, "/organization", Map.of("name", "Other " + UUID.randomUUID())).expectStatus().isEqualTo(500), "$.path");
+            assertThat(path).isEqualTo("/api/v1/organization");
+        } finally {
+            root.detachAppender(log);
+        }
+        assertThat(log.list).filteredOn(line -> line.getThrowableProxy() != null)
+                .extracting(line -> line.getThrowableProxy().getMessage()).contains("Another system failed: BadRequest 400");
+        assertThat(LogWatch.takeFound()).isEmpty();
+    }
+
+    @Test
+    void requestsThatMakeNoSenseAreNotQuoted() {
+        var admin = newOrganization();
+        post(admin, "/members", Map.of("email", List.of("ana@example.com"))).expectStatus().isBadRequest();
+        report(imei(), clock.instant(), -25.9, 32.6, Map.of("speed", "at -25.9")).expectStatus().isBadRequest();
+        assertThat(LogWatch.takeFound()).isEmpty();
+    }
+
     @Test
     void numbersAndIdentifiersMayBeLogged() {
         LoggerFactory.getLogger("test").info("Organization {} has {}", PLATFORM_ADMINISTRATOR, 4711);
+        LoggerFactory.getLogger("test").info("at x.Y.z(Y.java:1) ~[spring-security-oauth2-resource-server-7.1.0.jar:7.1.0]");
         assertThat(LogWatch.takeFound()).isEmpty();
     }
 }

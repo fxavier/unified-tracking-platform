@@ -22,11 +22,14 @@ class LogWatch extends AppenderBase<ILoggingEvent> {
                     // Email addresses.
                     + "|[\\w.+-]+@[\\w-]+(\\.[\\w-]+)*\\.[a-z]{2,}\\b");
 
+    /** Where a class in a stack trace comes from. The names of some libraries look like long tokens. */
+    private static final Pattern LIBRARY = Pattern.compile("~?\\[[^\\]\\s]*\\.jar:[^\\]]*\\]");
+
     private static final LogWatch INSTANCE = new LogWatch();
 
     private final List<String> found = Collections.synchronizedList(new ArrayList<>());
 
-    /** Again before every test, because Spring Boot resets the logging when it starts. */
+    /** Whenever UTP starts, because Spring Boot resets the logging just before. */
     static void attach() {
         var root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
         if (!root.isAttached(INSTANCE)) {
@@ -47,9 +50,13 @@ class LogWatch extends AppenderBase<ILoggingEvent> {
 
     @Override
     protected void append(ILoggingEvent event) {
+        // The containers that tests start have long random names.
+        if (event.getLoggerName().startsWith("tc.") || event.getLoggerName().startsWith("org.testcontainers.")) {
+            return;
+        }
         var text = event.getLoggerName() + ": " + event.getFormattedMessage() + " " + event.getKeyValuePairs() + " " + event.getMDCPropertyMap()
                 + "\n" + (event.getThrowableProxy() == null ? "" : ThrowableProxyUtil.asString(event.getThrowableProxy()));
-        if (FORBIDDEN.matcher(text).find()) {
+        if (FORBIDDEN.matcher(LIBRARY.matcher(text).replaceAll("")).find()) {
             found.add(text);
         }
     }

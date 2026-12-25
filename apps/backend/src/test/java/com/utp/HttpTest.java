@@ -69,6 +69,7 @@ abstract class HttpTest {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
+        LogWatch.attach();
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.password", () -> "utp_app");
         registry.add("spring.flyway.password", POSTGRES::getPassword);
@@ -128,9 +129,8 @@ abstract class HttpTest {
     ScheduledAnnotationBeanPostProcessor scheduler;
 
     @BeforeEach
-    void watchTheLog() {
-        LogWatch.attach();
-        LogWatch.takeFound();
+    void nothingPrivateWasLoggedBefore() {
+        assertThat(LogWatch.takeFound()).as("private data in the log while UTP started, or after the test before this one").isEmpty();
     }
 
     @AfterEach
