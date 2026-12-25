@@ -27,6 +27,12 @@ public class PositionHistory {
                                accuracy_meters, speed_kmh, heading, battery_percentage, ignition, odometer_meters
                         FROM position WHERE entity_id = ? AND recorded_at >= ? AND recorded_at < ? ORDER BY recorded_at
                         """)
-                .params(entityId, Timestamp.from(from), Timestamp.from(to)).query(Position.class).list();
+                // By hand, because mapping by name makes the driver throw an exception for the time of each of thousands of rows.
+                .params(entityId, Timestamp.from(from), Timestamp.from(to)).query((row, number) -> new Position(
+                        row.getObject("entity_id", UUID.class), row.getTimestamp("recorded_at").toInstant(),
+                        row.getDouble("latitude"), row.getDouble("longitude"), row.getObject("accuracy_meters", Float.class),
+                        row.getObject("speed_kmh", Float.class), row.getObject("heading", Float.class),
+                        row.getObject("battery_percentage", Integer.class), row.getObject("ignition", Boolean.class),
+                        row.getObject("odometer_meters", Long.class))).list();
     }
 }

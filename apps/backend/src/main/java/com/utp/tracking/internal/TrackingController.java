@@ -61,7 +61,13 @@ class TrackingController {
                                accuracy_meters, speed_kmh, heading, battery_percentage, ignition
                         FROM latest_position WHERE entity_id = ANY(?)
                         """)
-                .param(access.visible().toArray(UUID[]::new)).query(LatestPosition.class).list());
+                .param(access.visible().toArray(UUID[]::new))
+                // By hand, like PositionHistory: every open map asks for this every 5 seconds.
+                .query((row, number) -> new LatestPosition(row.getObject("entity_id", UUID.class),
+                        row.getTimestamp("recorded_at").toInstant(), row.getTimestamp("last_reported_at").toInstant(),
+                        row.getDouble("latitude"), row.getDouble("longitude"), row.getObject("accuracy_meters", Float.class),
+                        row.getObject("speed_kmh", Float.class), row.getObject("heading", Float.class),
+                        row.getObject("battery_percentage", Integer.class), row.getObject("ignition", Boolean.class))).list());
     }
 
     @GetMapping("/entities/{id}/history")

@@ -2,6 +2,7 @@ package com.utp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.file.Files;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -9,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 
 import com.jayway.jsonpath.JsonPath;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordingFile;
 import org.junit.jupiter.api.Test;
 
 class HistoryTests extends HttpTest {
@@ -33,6 +36,28 @@ class HistoryTests extends HttpTest {
                 .containsEntry("to", now.toString());
         // Without the times, whose seconds can look like a coordinate.
         assertThat(log.replaceAll("T[\\d:.]+Z", "")).doesNotContain("25.9").doesNotContain("32.6");
+    }
+
+    /** A driver that refuses a type does so with an exception. One for each of a day's 8,640 positions took most of the time. */
+    @Test
+    void readingAHistoryDoesNotThrowForEachPosition() throws Exception {
+        var admin = newOrganization();
+        var truck = trackedVehicle(admin);
+        for (int i = 1; i <= 20; i++) {
+            report(truck, now.minusSeconds(i), -25.91, 32.61);
+        }
+        try (var recording = new Recording()) {
+            recording.enable("jdk.JavaExceptionThrow");
+            recording.start();
+            assertThat(HttpTest.<List<?>>read(history(admin, truck.entityId(), now.minusSeconds(3600), now, "OPERATIONS"), "$")).hasSize(20);
+            assertThat(HttpTest.<List<?>>read(get(admin, "/tracking/latest"), "$.positions")).hasSize(1);
+            recording.stop();
+            var file = Files.createTempFile("history", ".jfr");
+            recording.dump(file);
+            assertThat(RecordingFile.readAllEvents(file)).extracting(event -> event.getClass("thrownClass").getName())
+                    .filteredOn("org.postgresql.util.PSQLException"::equals).hasSizeLessThan(20);
+            Files.delete(file);
+        }
     }
 
     @Test

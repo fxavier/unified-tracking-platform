@@ -3,7 +3,8 @@
 <!-- Local development only: the secrets here protect nothing. -->
 <properties>
     <entry key='database.driver'>org.h2.Driver</entry>
-    <entry key='database.url'>jdbc:h2:./data/database</entry>
+    <!-- Without these H2 closes itself before Traccar has stopped, and writes to disk a little after it says so. -->
+    <entry key='database.url'>jdbc:h2:./data/database;DB_CLOSE_ON_EXIT=FALSE;WRITE_DELAY=0</entry>
     <entry key='database.user'>sa</entry>
     <entry key='database.password' />
 
@@ -11,6 +12,10 @@
     <entry key='database.registerUnknown'>false</entry>
     <!-- Enough for reconciliation; UTP holds the history (ADR-013). -->
     <entry key='database.historyDays'>14</entry>
+
+    <!-- By default Traccar confirms a position on arrival and stores it 3 seconds later. A tracker forgets what was
+         confirmed, so a restart lost those seconds. -->
+    <entry key='server.delayAcknowledgement'>true</entry>
 
     <!-- At its default level Traccar logs every position. Coordinates must not reach the log. -->
     <entry key='logger.level'>warning</entry>

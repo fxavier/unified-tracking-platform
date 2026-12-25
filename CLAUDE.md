@@ -30,6 +30,9 @@ infrastructure/map/extract.sh        # once: the map's background (324 MB)
 # from apps/web
 npm ci && npm run build              # type-check and build
 npm run dev                          # dev server, proxying to the backend on :8081
+
+# load and recovery against the running stack; its options and results are in docs/capacity.md
+python3 infrastructure/load/simulate.py
 ```
 
 Also running locally: Keycloak at `/auth`, Traccar on :8082 (trackers on :5027, and `curl` on :5055 with the OsmAnd protocol), and every sent email on :8025. Sign in as `platform@utp.local` / `platform`, create an organization, and follow the invitation in the mailbox.

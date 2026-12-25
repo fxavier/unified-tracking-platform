@@ -124,6 +124,16 @@ class TraccarTests extends HttpTest {
                 .containsExactlyInAnyOrder(serverTime(forwarded(truck).getFirst()), serverTime(withoutFix)));
     }
 
+    /** A tracker forgets what was confirmed. What Traccar only had in memory would be lost when it restarts. */
+    @Test
+    void confirmsAPositionOnlyOnceItIsStored() {
+        var truck = trackedVehicle(newOrganization());
+        runJob("TraccarSync.registerTrackers");
+        var now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        assertThat(send(truck, now)).isEqualTo(HttpStatus.OK);
+        assertThat(inTraccar(truck, "fixTime")).containsExactly(now);
+    }
+
     private static HttpServer listen() {
         try {
             var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

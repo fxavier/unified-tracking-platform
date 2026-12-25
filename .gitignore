@@ -13,3 +13,4 @@ dist/
 *.tfplan
 /infrastructure/terraform/utp/.terraform.lock.hcl
 .claude/worktrees/
+__pycache__/
