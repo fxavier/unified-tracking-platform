@@ -45,6 +45,9 @@ public interface IdentityProvider {
     /** Makes the person set up a second factor at the next sign-in, unless they already have one. */
     void requireSecondFactor(UUID userId);
 
+    /** Everybody has to sign in again. */
+    void endAllSessions();
+
     List<Person> members(UUID organizationId);
 
     Optional<Person> find(UUID userId);

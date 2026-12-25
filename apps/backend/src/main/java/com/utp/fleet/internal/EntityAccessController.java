@@ -8,6 +8,7 @@ import java.util.UUID;
 import com.utp.audit.Audit;
 import com.utp.fleet.EntityAccess;
 import com.utp.organization.CurrentMember;
+import com.utp.organization.MemberAccess;
 import com.utp.organization.NotFoundException;
 import com.utp.organization.Organizations;
 import com.utp.organization.Tenant;
@@ -36,8 +37,10 @@ class EntityAccessController {
     private final EntityAccess access;
     private final Organizations organizations;
     private final Audit audit;
+    private final MemberAccess members;
 
-    EntityAccessController(JdbcClient jdbc, EntityAccess access, Organizations organizations, Audit audit) {
+    EntityAccessController(JdbcClient jdbc, EntityAccess access, Organizations organizations, Audit audit, MemberAccess members) {
+        this.members = members;
         this.organizations = organizations;
         this.jdbc = jdbc;
         this.access = access;
@@ -59,14 +62,16 @@ class EntityAccessController {
     @Transactional
     public void replace(@PathVariable UUID userId, @RequestBody List<@Valid Access> entities) {
         requireMember(userId);
-        jdbc.sql("DELETE FROM member_entity_access WHERE user_id = ?").param(userId).update();
-        for (var entity : entities) {
-            access.requireVisible(entity.entityId());
-            jdbc.sql("INSERT INTO member_entity_access (organization_id, user_id, entity_id, expires_at) VALUES (?, ?, ?, ?)")
-                    .params(Tenant.id(), userId, entity.entityId(),
-                            entity.expiresAt() == null ? null : Timestamp.from(entity.expiresAt()))
-                    .update();
-        }
+        members.changeEntities(userId, () -> {
+            jdbc.sql("DELETE FROM member_entity_access WHERE user_id = ?").param(userId).update();
+            for (var entity : entities) {
+                access.requireVisible(entity.entityId());
+                jdbc.sql("INSERT INTO member_entity_access (organization_id, user_id, entity_id, expires_at) VALUES (?, ?, ?, ?)")
+                        .params(Tenant.id(), userId, entity.entityId(),
+                                entity.expiresAt() == null ? null : Timestamp.from(entity.expiresAt()))
+                        .update();
+            }
+        });
         audit.record(Tenant.id(), CurrentMember.get().userId(), "MEMBER_ACCESS_CHANGED");
     }
 

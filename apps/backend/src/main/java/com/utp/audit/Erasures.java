@@ -15,8 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 /** Erases an entity's data for a period, and remembers the period so that the data never comes back. */
 @Component
 @Transactional
-public class Erasures {
+public class Erasures implements RepeatableRemoval {
 
+    private static final String KIND = "ERASURE";
     /** A tracker may deliver what it recorded without coverage this long afterwards. */
     private static final Duration LATE_DELIVERY = Duration.ofDays(30);
 
@@ -27,6 +28,9 @@ public class Erasures {
     public record ProviderPeriod(UUID erasureId, String externalId, Instant from, Instant to) {
     }
 
+    record State(UUID requestedBy, Instant requestedAt, Erasure erasure) {
+    }
+
     private record Period(Instant from, Instant to) {
     }
 
@@ -34,8 +38,10 @@ public class Erasures {
     private final List<EntityDataHolder> holders;
     private final Audit audit;
     private final Clock clock;
+    private final Removals removals;
 
-    Erasures(JdbcClient jdbc, List<EntityDataHolder> holders, Audit audit, Clock clock) {
+    Erasures(JdbcClient jdbc, List<EntityDataHolder> holders, Audit audit, Clock clock, Removals removals) {
+        this.removals = removals;
         this.jdbc = jdbc;
         this.holders = holders;
         this.audit = audit;
@@ -43,8 +49,36 @@ public class Erasures {
     }
 
     public void erase(UUID organizationId, UUID requestedBy, Erasure erasure) {
+        var now = clock.instant();
+        erase(organizationId, requestedBy, now, erasure);
+        removals.record(organizationId, KIND, erasure.id(), new State(requestedBy, now, erasure));
+    }
+
+    /** Everything about an entity that is about to be deleted itself, which has been erased or has expired already. */
+    public void eraseRemains(UUID entityId) {
+        var all = new Erasure(UUID.randomUUID(), entityId, Erasure.BEGINNING, clock.instant().plus(Duration.ofDays(1)), List.of());
+        holders.forEach(holder -> holder.erase(all));
+    }
+
+    @Override
+    public String kind() {
+        return KIND;
+    }
+
+    /** Also for an entity that does not exist, whose positions could still arrive. */
+    @Override
+    public boolean repeat(Removal removal) {
+        if (jdbc.sql("SELECT EXISTS (SELECT 1 FROM erasure WHERE id = ?)").param(removal.subject()).query(Boolean.class).single()) {
+            return false;
+        }
+        var state = removals.state(removal, State.class);
+        erase(removal.organizationId(), state.requestedBy(), state.requestedAt(), state.erasure());
+        return true;
+    }
+
+    private void erase(UUID organizationId, UUID requestedBy, Instant requestedAt, Erasure erasure) {
         holders.forEach(holder -> holder.erase(erasure));
-        var now = Timestamp.from(clock.instant());
+        var now = Timestamp.from(requestedAt);
         jdbc.sql("""
                         INSERT INTO erasure (id, organization_id, entity_id, period, requested_by, requested_at, completed_at)
                         VALUES (:id, :organization, :entity, tstzrange(:from, :to), :by, :now, CAST(:completed AS timestamptz))

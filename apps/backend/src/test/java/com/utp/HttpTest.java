@@ -1,7 +1,11 @@
 package com.utp;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
@@ -59,9 +63,18 @@ abstract class HttpTest {
                     "/docker-entrypoint-initdb.d/00-roles.sql");
 
     static final FakeTraccar TRACCAR = new FakeTraccar();
+    // One of each for all that is started in this JVM, so that RestoreTests can start UTP again without losing them.
+    static final FakeIdentityProvider IDENTITIES = new FakeIdentityProvider();
+    static final MovableClock CLOCK = new MovableClock();
+    static final Path REMOVALS;
 
     static {
         POSTGRES.start();
+        try {
+            REMOVALS = Files.createTempDirectory("utp-removals");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     @DynamicPropertySource
@@ -74,6 +87,7 @@ abstract class HttpTest {
         registry.add("UTP_TRACCAR_TOKEN", () -> FakeTraccar.TOKEN);
         registry.add("UTP_TRACCAR_TIMEOUT", () -> "1s");
         registry.add("utp.traccar.secret", () -> TRACCAR_SECRET);
+        registry.add("UTP_REMOVALS_DIR", REMOVALS::toString);
         // Tests start scheduled work themselves.
         registry.add("utp.jobs.initial-delay", () -> "P1D");
         registry.add("utp.keycloak.client-secret", () -> "utp-backend");
@@ -86,13 +100,13 @@ abstract class HttpTest {
         @Bean
         @Primary
         FakeIdentityProvider identities() {
-            return new FakeIdentityProvider();
+            return IDENTITIES;
         }
 
         @Bean
         @Primary
         MovableClock movableClock() {
-            return new MovableClock();
+            return CLOCK;
         }
 
         @Bean
