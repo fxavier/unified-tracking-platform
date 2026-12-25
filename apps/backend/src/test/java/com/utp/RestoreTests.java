@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -16,6 +17,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -153,6 +157,43 @@ class RestoreTests extends HttpTest {
     }
 
     @Test
+    void aSettingSavedDuringASuspensionDoesNotReopenTheOrganization() throws Exception {
+        var admin = newOrganization();
+        var days = HttpTest.<Integer>read(get(admin, "/organization"), "$.retentionDays");
+        backUp();
+        try (var threads = Executors.newFixedThreadPool(2); var connection = DriverManager.getConnection(url(), POSTGRES.getUsername(), POSTGRES.getPassword());
+                var statement = connection.createStatement()) {
+            connection.setAutoCommit(false);
+            // Both record what they did in the audit log last, so the suspension waits just before it is stored.
+            statement.execute("LOCK TABLE audit_event IN SHARE MODE");
+            var suspending = threads.submit(() -> suspension(admin, HttpMethod.POST));
+            assertThatThrownBy(() -> suspending.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            var saving = threads.submit(() -> patch(admin, "/organization", Map.of("retentionDays", days)).expectStatus().isOk());
+            assertThatThrownBy(() -> saving.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            connection.commit();
+            suspending.get(10, TimeUnit.SECONDS);
+            saving.get(10, TimeUnit.SECONDS);
+        }
+        get(admin, "/entities").expectStatus().isForbidden();
+        restore();
+
+        get(admin, "/entities").expectStatus().isForbidden();
+    }
+
+    @Test
+    void anEntryThatArrivesLateDoesNotUndoANewerChange() {
+        var admin = newOrganization();
+        suspension(admin, HttpMethod.POST);
+        suspension(admin, HttpMethod.DELETE);
+        assertThat(database().sql("DELETE FROM removal WHERE kind = 'ORGANIZATION' AND organization_id = ? AND state ->> 'suspendedAt' IS NOT NULL")
+                .param(admin.organizationId()).update()).isEqualTo(1);
+        utp.close();
+        start();
+
+        get(admin, "/entities").expectStatus().isOk();
+    }
+
+    @Test
     void erasedAndExpiredDataStaysAwayAndTheRestIsRecoveredFromTraccar() {
         var admin = newOrganization();
         var truck = trackedVehicle(admin);
@@ -281,6 +322,8 @@ class RestoreTests extends HttpTest {
         for (var file : files()) {
             if (Files.readString(file).contains(viewer.userId().toString())) {
                 Files.delete(file);
+                // And something else were just writing it.
+                Files.createDirectory(Path.of(file + ".tmp"));
             }
         }
         utp.close();

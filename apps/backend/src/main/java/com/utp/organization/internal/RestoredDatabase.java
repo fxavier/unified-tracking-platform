@@ -122,7 +122,8 @@ class RestoredDatabase implements SmartLifecycle {
             throw new IllegalStateException("A newer version of UTP recorded " + removal.kind() + ". Start that version");
         }
         transaction.executeWithoutResult(status -> {
-            if (kind.repeat(removal)) {
+            // A file can arrive after newer ones, for example from the copy. The database knows better then.
+            if (!removals.superseded(removal) && kind.repeat(removal)) {
                 audit.record(removal.organizationId(), null, "REAPPLIED_" + removal.kind());
             }
         });

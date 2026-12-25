@@ -180,6 +180,8 @@ class OrganizationService implements RepeatableRemoval {
 
     private OrganizationView save(String name, ZoneId timeZone, Integer retentionDays) {
         return transaction.execute(status -> {
+            // Before reading, or a suspension that is just being stored would be missing in the state recorded below.
+            access.lock();
             var organization = organizations.findById(Tenant.id()).orElseThrow();
             organization.update(name, timeZone, retentionDays);
             organizations.flush();

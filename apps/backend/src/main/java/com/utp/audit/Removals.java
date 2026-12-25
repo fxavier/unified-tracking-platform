@@ -107,7 +107,7 @@ public class Removals {
     /** Whether somebody has to say what happened: nothing at all is in the directory, not even a file that says to go on. */
     public boolean nothingListed() {
         try (var files = Files.list(directory)) {
-            return files.allMatch(copied()::equals);
+            return files.allMatch(file -> file.equals(copied()) || file.toString().endsWith(".tmp"));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -124,6 +124,13 @@ public class Removals {
     public boolean anyBefore(Instant moment) {
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM removal WHERE recorded_at < ? AND recorded_at >= ?)")
                 .params(Timestamp.from(moment), Timestamp.from(expiry())).query(Boolean.class).single();
+    }
+
+    /** Whether the database knows of a later change to the same subject. */
+    @Transactional(readOnly = true)
+    public boolean superseded(Removal removal) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM removal WHERE kind = ? AND subject = ? AND recorded_at > ?)")
+                .params(removal.kind(), removal.subject(), Timestamp.from(removal.recordedAt())).query(Boolean.class).single();
     }
 
     @Transactional
@@ -172,14 +179,16 @@ public class Removals {
     }
 
     public void deleteExpiredFiles() {
-        for (var entry : files()) {
-            if (entry.recordedAt().isBefore(expiry())) {
-                try {
-                    Files.deleteIfExists(entry.file());
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
+        var oldest = TIME.format(expiry());
+        // By name, which begins with the time, so that unfinished ones go too.
+        try (var files = Files.newDirectoryStream(directory, "[0-9]*")) {
+            for (var file : files) {
+                if (file.getFileName().toString().compareTo(oldest) < 0) {
+                    Files.deleteIfExists(file);
                 }
             }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
@@ -208,7 +217,8 @@ public class Removals {
     /** A file is there completely or not at all, also after a power failure. */
     private void write(Removal removal) {
         var name = TIME.format(removal.recordedAt()) + "_" + removal.organizationId() + "_" + removal.id() + ".json";
-        var unfinished = directory.resolve(name + ".tmp");
+        // Its own, because the job and the request that made the change may write the same entry at once.
+        var unfinished = directory.resolve(name + "." + UUID.randomUUID() + ".tmp");
         try {
             try (var file = FileChannel.open(unfinished, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
                 var content = ByteBuffer.wrap(json.writeValueAsString(removal).getBytes(StandardCharsets.UTF_8));
