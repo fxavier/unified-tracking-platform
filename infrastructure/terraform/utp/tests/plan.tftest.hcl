@@ -61,3 +61,15 @@ run "the_map_is_private" {
     error_message = "The bucket must not be public."
   }
 }
+
+run "the_list_of_removals_is_private_and_outlives_the_backups" {
+  command = plan
+  assert {
+    condition     = alltrue([aws_s3_bucket_public_access_block.removals.block_public_acls, aws_s3_bucket_public_access_block.removals.block_public_policy, aws_s3_bucket_public_access_block.removals.ignore_public_acls, aws_s3_bucket_public_access_block.removals.restrict_public_buckets])
+    error_message = "The bucket must not be public."
+  }
+  assert {
+    condition     = !aws_s3_bucket.removals.force_destroy && one(one(aws_s3_bucket_lifecycle_configuration.removals.rule).expiration).days > aws_db_instance.this.backup_retention_period
+    error_message = "What was removed must be known for as long as a backup may still contain it."
+  }
+}

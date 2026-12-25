@@ -60,7 +60,10 @@ services:
       UTP_TRIPS_SPEED_KMH: ${UTP_TRIPS_SPEED_KMH:-5}
       UTP_TRIPS_START: ${UTP_TRIPS_START:-2m}
       UTP_TRIPS_STOP: ${UTP_TRIPS_STOP:-5m}
-    volumes: [*database-ca]
+      UTP_REMOVALS_DIR: /removals
+    volumes:
+      - *database-ca
+      - ${UTP_REMOVALS_DIR:?UTP_REMOVALS_DIR is missing}:/removals
     depends_on:
       keycloak: { condition: service_healthy }
     healthcheck:
