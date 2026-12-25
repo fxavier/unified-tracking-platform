@@ -2,6 +2,7 @@ package com.utp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.ConnectException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -16,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.ResourceAccessException;
 
 /** Every test fails if the backend logged something private during it; see HttpTest. This proves that it would be noticed. */
 class LogTests extends HttpTest {
@@ -35,10 +37,16 @@ class LogTests extends HttpTest {
     /** What the mail server or Keycloak answered may name the person. UTP still says what kind of failure it was. */
     @Test
     void failuresOfOtherSystemsAreNotQuoted() {
+        theLogSays("Another system failed: BadRequest 400", HttpClientErrorException.create("400 Bad Request: \"ana@example.com\"",
+                HttpStatus.BAD_REQUEST, "Bad Request", HttpHeaders.EMPTY, new byte[0], null));
+        theLogSays("Another system failed: ResourceAccessException, caused by ConnectException",
+                new ResourceAccessException("GET /users?email=ana@example.com", new ConnectException("ana@example.com")));
+    }
+
+    private void theLogSays(String expected, RuntimeException failure) {
         var admin = newOrganization();
         identities.afterRename = () -> {
-            throw HttpClientErrorException.create("400 Bad Request: \"ana@example.com\"", HttpStatus.BAD_REQUEST, "Bad Request",
-                    HttpHeaders.EMPTY, new byte[0], null);
+            throw failure;
         };
         var log = new ListAppender<ILoggingEvent>();
         log.start();
@@ -51,7 +59,7 @@ class LogTests extends HttpTest {
             root.detachAppender(log);
         }
         assertThat(log.list).filteredOn(line -> line.getThrowableProxy() != null)
-                .extracting(line -> line.getThrowableProxy().getMessage()).contains("Another system failed: BadRequest 400");
+                .extracting(line -> line.getThrowableProxy().getMessage()).contains(expected);
         assertThat(LogWatch.takeFound()).isEmpty();
     }
 
