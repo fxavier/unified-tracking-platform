@@ -3,21 +3,26 @@
 Staging has the same shape as production: `infrastructure/terraform/utp` describes both, and `infrastructure/terraform/staging`
 holds what is particular to staging. It never holds real customers' data.
 
-It costs about 83 US dollars a month without tax and traffic (prices of eu-west-1 on 2026-12-24): the machine
-(`t3a.large`) 60, the database (`db.t4g.micro`) 12, and disks, address, secrets and domain records about 11.
+It costs about 90 US dollars a month without tax and traffic (prices of eu-west-1 on 2026-12-24): the machine
+(`t3a.large`) 60, the database (`db.t4g.micro`) 12, disks, address, secrets and domain records about 12, and the alarms up to
+6. The two buckets, for the map and for the list of removals, cost about 0.25 together, nearly all of it for looking every
+minute whether there is something new to copy. The budget counts tax, so with more than about 10% of it the 100 dollars are passed.
 
-The alarms add up to 6: nine numbers at 0.30, thirteen alarms at 0.10, the check from outside 1.50, and the log, 0.57 per GB.
+The alarms: nine numbers at 0.30, thirteen alarms at 0.10, the check from outside 1.50, and the log, 0.57 per GB.
 Amazon gives the first ten numbers, ten alarms and 5 GB of each month for free, so while nothing else in the account uses
-these, it is about 2.
+these, they cost about 2.
 
 **Nobody runs `terraform apply` or `terraform destroy`, or changes the bootstrap stack, before the owner has approved the
 exact plan.** The files `terraform.tfvars` and `*.tfplan` stay out of git, because the repository is public.
 
 ## Once
 
-You need Terraform 1.11 or later, the AWS CLI, `jq` and `openssl`.
+You need Terraform 1.11 or later, the AWS CLI, `jq` and `openssl`. Do all of it in one checkout of the repository: the settings,
+Terraform's working files and the map (`infrastructure/map/mozambique.pmtiles`, see `map.md`) are not in git, and `deploy.sh`
+needs the last two.
 
-1. **AWS account:** one used only for UTP. In it, turn on IAM Identity Center and give yourself access as administrator.
+1. **AWS account:** one used only for UTP, on the paid plan. AWS closes an account on the free plan after six months or when its
+   credit is used up, and does not offer everything there. In the account, turn on IAM Identity Center and give yourself access as administrator.
 2. **Profile:** `aws configure sso --profile utp-staging`, with region `eu-west-1`. Sign in again with
    `aws sso login --profile utp-staging` when it expires. This leaves no lasting key on the computer.
 3. **Budget and state:** the budget comes first, so that a warning exists before anything costs money. The first command
@@ -137,5 +142,5 @@ The deployment brings the new file to the machine, but the proxy reads it only w
 
 ## Remove everything
 
-`terraform plan -destroy -out staging.tfplan`, then `terraform apply staging.tfplan` after approval. This deletes staging's database without a copy. The state bucket and the
-budget stay.
+`terraform plan -destroy -out staging.tfplan`, then `terraform apply staging.tfplan` after approval. This deletes staging's database without a copy,
+the map in its bucket and the list of removals. The state bucket and the budget stay.
