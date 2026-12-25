@@ -205,6 +205,7 @@ class RestoreTests extends HttpTest {
         }
         report(truck.imei(), now.minusSeconds(7100), -25.9, 32.6, Map.of("valid", false));
         report(other, old, -25.9, 32.6);
+        assertThat(positions(admin, truck, now)).hasSize(2);
         backUp();
 
         // Traccar has these, but the restored UTP has not.
@@ -516,7 +517,7 @@ class RestoreTests extends HttpTest {
     }
 
     private List<Instant> positions(Session session, Tracked truck, Instant around) {
-        List<String> times = read(history(session, truck.entityId(), around.minusSeconds(10_000), around.plusSeconds(100), "OPERATIONS"), "$[*].recordedAt");
+        List<String> times = read(history(session, truck.entityId(), around.minusSeconds(10_000), around.plusSeconds(100), "OPERATIONS").expectStatus().isOk(), "$[*].recordedAt");
         return times.stream().map(Instant::parse).toList();
     }
 
