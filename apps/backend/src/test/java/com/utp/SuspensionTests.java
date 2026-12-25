@@ -189,6 +189,18 @@ class SuspensionTests extends HttpTest {
     }
 
     @Test
+    void anExportThatCannotBeDeliveredOrUndoneNamesNobodyInTheLog() {
+        var admin = newOrganization();
+        vehicle(admin, "MZ-5");
+        suspend(admin);
+        mailbox.refused.add(identities.people.get(admin.userId()).email());
+        assertThat(failuresThatCannotBeUndone(() ->
+                platform(admin, "/exports", Map.of("entity", "MZ-5", "kind", "TRIPS", "from", now().minusSeconds(60).toString(), "to", now().toString()))
+                        .expectStatus().is5xxServerError()))
+                .containsExactly("MailSendException");
+    }
+
+    @Test
     void staffCanEraseForASuspendedOrganizationOnly() {
         var admin = newOrganization();
         var truck = track(admin, vehicle(admin, "MZ-4"));

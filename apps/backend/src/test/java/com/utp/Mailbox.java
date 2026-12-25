@@ -16,12 +16,15 @@ class Mailbox extends JavaMailSenderImpl {
 
     private final List<SimpleMailMessage> sent = new CopyOnWriteArrayList<>();
     final Set<String> refused = ConcurrentHashMap.newKeySet();
+    /** Happens just before an email is refused. */
+    volatile Runnable beforeRefusal = () -> { };
     private final AtomicReference<Consumer<String>> afterNext = new AtomicReference<>();
 
     @Override
     public void send(SimpleMailMessage... messages) {
         for (var message : messages) {
             if (refused.contains(message.getTo()[0])) {
+                beforeRefusal.run();
                 throw new MailSendException("refused " + message.getTo()[0]);
             }
             sent.add(message);

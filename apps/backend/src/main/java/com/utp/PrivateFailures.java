@@ -16,7 +16,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * The server logs every failure that ends a request. What a mail server or Keycloak answered may quote an email address,
- * so of such a failure only its kind and place get that far. The answer to the request is the same.
+ * so of such a failure only its kind, the kind of its cause and its place get that far. The answer to the request is the same.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -39,7 +39,8 @@ class PrivateFailures extends OncePerRequestFilter {
 
     private static IllegalStateException withoutMessage(Throwable failure) {
         var status = failure instanceof RestClientResponseException answer ? " " + answer.getStatusCode().value() : "";
-        var safe = new IllegalStateException("Another system failed: " + failure.getClass().getSimpleName() + status);
+        var cause = failure.getCause() == null ? "" : ", caused by " + failure.getCause().getClass().getSimpleName();
+        var safe = new IllegalStateException("Another system failed: " + failure.getClass().getSimpleName() + status + cause);
         safe.setStackTrace(failure.getStackTrace());
         return safe;
     }

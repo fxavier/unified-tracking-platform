@@ -164,6 +164,7 @@ Drivers' privacy is protected in practice: viewing history requires a purpose, e
 - Every view under a grant is audited in that organization's log with the staff member's identity. Viewing history under a grant also requires a purpose.
 
 **General**
+- Exports are stored in the database, not in the private bucket that 1.2.0 names (decided by the user on 2026-12-25).
 - Every new tenant table follows ADR-012: organization identifier, forced row-level security and composite foreign keys.
 - Schema changes go into the first migrations of the owning modules, since nothing has been deployed.
 
