@@ -53,7 +53,9 @@ Staging needs these too (ticket 26 has not tried this yet):
   processor samples of UTP were in reading histories, and a database connection was held meanwhile. Rows are now mapped by hand.
 - **A tracker's backlog kept members out** (fixed in ticket 35). Positions of one tracker wait for each other, and each held one
   of the 10 database connections while it waited: 8 of 10 were seen doing so. Members then got errors. Positions
-  forwarded by Traccar now use at most half of the connections, and what waits longer than 5 seconds is tried again by Traccar.
+  forwarded by Traccar now get only as many places as half of the connections, and what waits longer than 3 seconds is refused and tried
+  again by Traccar, which itself waits 5 (`client.readTimeout`). It is not a strict half: a position that crosses a geofence
+  needs a second connection for a moment, to write the alert.
 - **A restart of Traccar lost about 3 seconds of positions** (fixed in ticket 35): 35 of 2,680. The next reconciliation could not
   find them. See "What a restart of Traccar can lose".
 - **Traccar holds every position for 3 seconds** in case an older one follows, so about 3 of the 10 seconds are gone before UTP
@@ -115,6 +117,9 @@ All runs: 100 trackers every 10 seconds (10 positions per second), 20 members, t
 
 ### Final code (commit `2ecac3b`)
 
+The commit names here and below are those of the branch of ticket 35. The runs were made before `main` (`b8d66cb`, logging and
+staging) was merged into it again, and while a forwarded position could still wait 5 seconds for a place instead of 3.
+
 **Normal load for 10 minutes**, 16:30 to 16:40: passed.
 
 | | Result | Target |
@@ -127,6 +132,10 @@ All runs: 100 trackers every 10 seconds (10 positions per second), 20 members, t
 | Failed requests | none | none |
 
 UTP used 0.22 of one processor on average. The computer's load was between 6 and 17.
+
+At the time an unforeseen error could end a simulated member without failing the run. It did not happen in the runs with the final code: Python
+reports such an end, none of their logs has one, and the 200 histories of this run are exactly what 20 members ask for in 10 minutes
+(the map times are 99.6% of 20 for each position; the rest were on the map when a member first looked, or replaced before the next look).
 
 **Three outages, one after another**, 15:45 to 16:21. In every one: nothing lost, nothing duplicated.
 
@@ -146,7 +155,7 @@ belongs to a part that began while other programs kept the computer at a load of
 
 **UTP stopped for 5 minutes, repeated** on the same commit at a load of 4 to 11, 16:51 to 17:09: passed. 22,680 of 22,680 stored, 16 alerts, 32
 emails, no duplicates. To the API 3.246 / 3.577 / 3.823 s, to the map 5.560 / 7.846 / 8.146 s, 24-hour history 0.059 / 0.096 / 0.200 s of 61. The
-missed target did not happen again, so there is no ticket for it. On a busy computer it can.
+missed target did not happen again. Ticket 38 keeps it open until ticket 26 has measured it in staging.
 
 ### Earlier code
 
@@ -162,6 +171,8 @@ These runs found the defects above. Their times are not valid for the final code
 ## Limits of these results
 
 - Ten minutes of load, not an hour. Longer effects (memory, table size, reconciliation of an hour) are not covered.
+- The places for forwarded positions are one queue for all organizations. The backlog of one tracker can therefore delay everybody's
+  positions, and a crossing that arrives late may raise no alert, because older positions raise none.
 - How a machine with 2 processors behaves is not known.
 - Stopping the machine, and an outage of the database that Traccar shares, were not tried.
 

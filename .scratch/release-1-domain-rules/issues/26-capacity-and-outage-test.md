@@ -19,3 +19,5 @@
 ## Comments
 
 2026-12-25: The command is `infrastructure/load/simulate.py` (ticket 35), and `docs/capacity.md` says what staging needs for it. Look closely at the database outage: Traccar shares the server with UTP there, and confirms positions that it cannot store. If it also restarts meanwhile, they are lost.
+
+2026-12-25: Settle ticket 38 with this test: the 24-hour history missed its target in one local run.

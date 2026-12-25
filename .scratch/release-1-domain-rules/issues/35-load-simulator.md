@@ -24,7 +24,7 @@
 3. The report of each run. "Receipt" is the server time that Traccar gives a position
 4. `test_simulate.py`: `Verdict` and `Parts`. In real runs it failed for lost positions, for failed requests and for a missed target
 5. Normal load and the three outages on commit `2ecac3b`: nothing lost, nothing duplicated
-6. `docs/capacity.md`
+6. `docs/capacity.md`. One target was missed in one run, the 24-hour history: ticket 38
 
 What the simulator found, all fixed here:
 
@@ -34,7 +34,7 @@ What the simulator found, all fixed here:
 
 Decisions:
 
-- Traccar's forwarded positions use at most half of the database connections. What waits longer than 5 seconds gets a 503, and Traccar sends it again. The number of connections stays 10.
+- Traccar's forwarded positions get only as many places as half of the database connections (a crossing briefly needs a second connection for its alert). What waits longer than 3 seconds gets a 503, and Traccar sends it again. All organizations share the places. The number of connections stays 10.
 - `server.delayAcknowledgement` is on, in production too. A packet is confirmed after about 3 seconds, so a backlog arrives more slowly.
 - Two of the 20 members get alert emails; the others have them switched off.
 - Times are not judged from 10 seconds before an outage until 30 seconds after it. Losses and duplicates always are.

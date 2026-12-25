@@ -307,7 +307,7 @@ class Tracker:
                 some = self.waiting[:at_once]
                 send(self.connection, some)
                 del self.waiting[:len(some)]
-        except OSError:
+        except Exception:
             self.connection.close()
             self.connection = None
             raise
@@ -315,8 +315,8 @@ class Tracker:
     def try_to_deliver(self):
         try:
             self.deliver()
-        except OSError as e:
-            self.run.failed(f"tracker {type(e).__name__}")
+        except Exception as e:
+            self.run.failed(e, "tracker")
 
     def report(self, start, end, every, trackers):
         at = start + self.number * every / trackers
@@ -358,7 +358,10 @@ class Run:
         self.failures = []  # (when, what)
         self.rate, self.complete_at = 0, None
 
-    def failed(self, what):
+    def failed(self, what, who=""):
+        """Of an exception that nobody foresaw only the type, because its text may contain what UTP answered."""
+        if isinstance(what, Exception):
+            what = str(what) if isinstance(what, Failed) else f"{who} {type(what).__name__}"
         self.failures.append((time.time(), what))
 
     def take(self, alerts, mails):
@@ -561,11 +564,13 @@ def use(member, run, first_seen, lock, day_entities, stop):
                     member.api(f"/reports/trips?entityId={entity}&{query}")
                 else:
                     before = time.monotonic()
-                    member.api(f"/tracking/entities/{entity}/history?{query}")
-                    run.histories.append((time.time(), time.monotonic() - before))
+                    answer = member.api(f"/tracking/entities/{entity}/history?{query}")
+                    waited = time.monotonic() - before
+                    answer.json()
+                    run.histories.append((time.time(), waited))
                 asks_trips = not asks_trips
-        except Failed as e:
-            run.failed(str(e))
+        except Exception as e:
+            run.failed(e, "member")
         # Someone who waited long for an answer does not then ask several times at once.
         next_map, next_history = max(next_map, time.monotonic()), max(next_history, time.monotonic())
 
@@ -623,17 +628,27 @@ def prepare(place, options, run, run_id, context, mailbox):
     say(f"{len(members)} members have joined organization {run_id}")
 
     trackers = []
-    for i in range(options.trackers):
-        # The first digits belong to no manufacturer.
-        tracker = Tracker(place, context, run, i, f"00{run_id[4:]}{i:03}", crosses=i < options.trackers // 10 + 1)
-        tracker.entity = admin.api("/entities", {"name": f"Sim {i:03}", "vehicle": {"plate": f"SIM {i:03}"}}).json()["id"]
-        tracker.source = admin.api("/sources", {"externalId": tracker.imei, "model": "Simulated"}).json()["id"]
-        run.names[tracker.entity] = f"Sim {i:03}"
-        trackers.append(tracker)
-    west, east, south, north = GATE, GATE + 0.05, -25.95, -25.85
-    admin.api("/geofences", {"name": ZONE, "active": True, "alertOnEntry": True, "alertOnExit": True, "entityIds": list(run.names),
-              "polygon": [{"latitude": y, "longitude": x} for x, y in ((west, south), (east, south), (east, north), (west, north))]})
+    try:
+        for i in range(options.trackers):
+            # The first digits belong to no manufacturer.
+            tracker = Tracker(place, context, run, i, f"00{run_id[4:]}{i:03}", crosses=i < options.trackers // 10 + 1)
+            tracker.entity = admin.api("/entities", {"name": f"Sim {i:03}", "vehicle": {"plate": f"SIM {i:03}"}}).json()["id"]
+            tracker.source = admin.api("/sources", {"externalId": tracker.imei, "model": "Simulated"}).json()["id"]
+            trackers.append(tracker)
+            run.names[tracker.entity] = f"Sim {i:03}"
+        west, east, south, north = GATE, GATE + 0.05, -25.95, -25.85
+        admin.api("/geofences", {"name": ZONE, "active": True, "alertOnEntry": True, "alertOnExit": True, "entityIds": list(run.names),
+                  "polygon": [{"latitude": y, "longitude": x} for x, y in ((west, south), (east, south), (east, north), (west, north))]})
+    except BaseException:
+        revoke(admin, trackers)
+        raise
     return admin, members, trackers
+
+
+def revoke(admin, trackers):
+    """Otherwise they would raise an offline alert each, hours later."""
+    for tracker in trackers:
+        patiently(lambda: admin.api(f"/sources/{tracker.source}/revoke", method="POST"))
 
 
 def outage(text, local):
@@ -709,9 +724,7 @@ def simulate(place, options, outages, context):
                 run = Run(start=start, before=run)
         return verdict(options, outages, parts, admin, trackers, mailbox)
     finally:
-        # Otherwise they would raise an offline alert each, hours later.
-        for tracker in trackers:
-            patiently(lambda: admin.api(f"/sources/{tracker.source}/revoke", method="POST"))
+        revoke(admin, trackers)
 
 
 def look(run, admin, trackers, mailbox, alerts=None):

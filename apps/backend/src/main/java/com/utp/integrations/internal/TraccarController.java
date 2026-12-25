@@ -20,8 +20,10 @@ class TraccarController {
 
     private final PositionIngestion ingestion;
     /**
-     * Traccar forwards all that a tracker delivers at once, and positions of one tracker wait for each other. At most half
-     * of the database connections may do so, or none would be left for members.
+     * Traccar forwards all that a tracker delivers at once, and positions of one tracker wait for each other. Only as many as
+     * half of the database connections may do so, or none would be left for members. This is not a strict half: a position
+     * that crosses a geofence needs a second connection for a moment, because the alert is written in a transaction of its
+     * own while the first is still held. All organizations share these places.
      */
     private final Semaphore places;
 
@@ -34,8 +36,9 @@ class TraccarController {
     @PreAuthorize("permitAll()")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void receive(@RequestBody TraccarMessage message) throws InterruptedException {
-        // Less than Traccar waits for an answer. It tries again later, and reconciliation finds what it gives up.
-        if (!places.tryAcquire(5, TimeUnit.SECONDS)) {
+        // Traccar waits 5 seconds for an answer (client.readTimeout), which leaves 2 for the work itself. It tries again
+        // later, and reconciliation finds what it gives up.
+        if (!places.tryAcquire(3, TimeUnit.SECONDS)) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         }
         try {

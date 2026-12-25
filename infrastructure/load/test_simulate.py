@@ -1,5 +1,5 @@
 """What the simulator refuses and when it fails. Needs nothing running: python3 -m unittest discover infrastructure/load"""
-import contextlib, http.server, io, json, struct, threading, time, unittest, unittest.mock
+import contextlib, http.server, io, itertools, json, struct, threading, time, unittest, unittest.mock
 
 import simulate
 from simulate import Refused, Run
@@ -306,6 +306,64 @@ class Parts(unittest.TestCase):
         for wrong in ("backend", "backend:", "web:30", "backend:30;ls", "--all:30", "backend db:30", ""):
             with self.subTest(wrong), self.assertRaises(Refused):
                 simulate.outage(wrong, True)
+
+
+
+class Surprises(unittest.TestCase):
+    """What nobody foresaw must fail the run, and not end a member or tracker in silence."""
+
+    def test_an_answer_that_makes_no_sense_is_a_failure_and_the_member_goes_on(self):
+        for answer in (b"not json, secret", b'{"now": "2026-12-25T10:00:00Z"}', b"[]"):
+            with self.subTest(answer):
+                run, stop, asked = Run(), threading.Event(), []
+
+                def api(path, **_):
+                    asked.append(path)
+                    if asked.count("/tracking/latest") == 2:
+                        stop.set()
+                    return simulate.Answer("", answer)
+                with unittest.mock.patch.object(simulate.random, "uniform", return_value=0), \
+                        unittest.mock.patch.object(simulate.time, "monotonic", side_effect=itertools.count(0, 10)):
+                    simulate.use(unittest.mock.Mock(api=api), run, set(), threading.Lock(), ["v"], stop)
+                self.assertEqual(asked.count("/tracking/latest"), 2)
+                self.assertEqual(len(run.failures), 2)
+                self.assertNotIn("secret", str(run.failures))
+                self.assertRegex("\n".join(simulate.problems(run)), "2 requests or deliveries failed")
+
+    def test_a_confirmation_that_makes_no_sense_is_a_failure_and_starts_a_new_connection(self):
+        run = Run()
+        tracker = simulate.Tracker(None, None, run, 0, "1", False)
+        connection = tracker.connection = unittest.mock.Mock()
+        tracker.waiting = [(0, 0, 0, 0)]
+        with unittest.mock.patch.object(simulate, "send", side_effect=struct.error("secret")):
+            tracker.try_to_deliver()
+        self.assertEqual([what for _, what in run.failures], ["tracker error"])
+        self.assertEqual(len(tracker.waiting), 1)
+        self.assertIsNone(tracker.connection)
+        connection.close.assert_called()
+
+    def test_trackers_are_revoked_when_the_preparation_fails_halfway(self):
+        asked = []
+
+        class Someone:
+            def __init__(self, place, email, *_):
+                self.email = email
+
+            def sign_in(self):
+                pass
+
+            def join(self, mailbox):
+                pass
+
+            def api(self, path, body=None, method=None):
+                asked.append(path)
+                if path == "/geofences":
+                    raise simulate.Failed("POST /geofences 400", 400)
+                return simulate.Answer("", json.dumps({"id": f"{len(asked)}"}).encode())
+        options = unittest.mock.Mock(members=2, trackers=3)
+        with unittest.mock.patch.object(simulate, "Person", Someone), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(simulate.Failed):
+            simulate.prepare(None, options, Run(), "sim-1", None, None)
+        self.assertEqual(len([path for path in asked if path.endswith("/revoke")]), 3)
 
 
 if __name__ == "__main__":
