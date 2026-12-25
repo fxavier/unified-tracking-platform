@@ -52,6 +52,8 @@ jobs:
           done
           terraform utp test
       - run: shellcheck infrastructure/terraform/*.sh
+      # What the load simulator refuses, and when it fails.
+      - run: python3 -m unittest discover infrastructure/load
 
   # Builds the images once. What is scanned and tested here is exactly what is published.
   images:

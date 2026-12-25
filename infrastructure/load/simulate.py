@@ -641,7 +641,7 @@ def main(arguments=None):
         key = os.environ.get("UTP_SIMULATOR_TOTP_KEY", "").replace(" ", "").upper()
         options.platform_key = base64.b32decode(key + "=" * (-len(key) % 8)) if key else None
         context = None if local else ssl.create_default_context(cafile=options.authority)
-        confirm(place)
+        patiently(lambda: confirm(place))
         return simulate(place, options, services, context)
     except (Refused, ValueError) as e:
         parser.error(str(e))
