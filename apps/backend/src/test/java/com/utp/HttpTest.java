@@ -83,6 +83,8 @@ abstract class HttpTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         LogWatch.attach();
+        // Otherwise macOS may choose a port that another program uses on this address, which then gets the requests.
+        registry.add("server.address", () -> "127.0.0.1");
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.password", () -> "utp_app");
         registry.add("spring.flyway.password", POSTGRES::getPassword);

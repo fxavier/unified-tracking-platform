@@ -126,7 +126,7 @@ class TraccarTests extends HttpTest {
 
     private static HttpServer listen() {
         try {
-            var server = HttpServer.create(new InetSocketAddress(0), 0);
+            var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/", exchange -> {
                 try (exchange) {
                     var body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);

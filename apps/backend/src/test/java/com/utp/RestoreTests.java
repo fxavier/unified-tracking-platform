@@ -393,11 +393,11 @@ class RestoreTests extends HttpTest {
 
     private void start() {
         utp = new SpringApplicationBuilder(UtpApplication.class, Outside.class).initializers(context -> LogWatch.attach()).run(
-                "--server.port=0", "--spring.datasource.url=" + url(), "--spring.datasource.password=utp_app",
+                "--server.address=127.0.0.1", "--server.port=0", "--spring.datasource.url=" + url(), "--spring.datasource.password=utp_app",
                 "--spring.flyway.password=" + POSTGRES.getPassword(), "--utp.public-url=http://localhost:8080/",
                 "--UTP_TRACCAR_URL=" + TRACCAR.url(), "--UTP_TRACCAR_TOKEN=" + FakeTraccar.TOKEN, "--utp.traccar.secret=" + TRACCAR_SECRET,
                 "--utp.jobs.initial-delay=P1D", "--utp.keycloak.client-secret=utp-backend", "--UTP_REMOVALS_DIR=" + list);
-        http = RestTestClient.bindToServer().baseUrl("http://localhost:" + utp.getEnvironment().getProperty("local.server.port")).build();
+        http = RestTestClient.bindToServer().baseUrl("http://127.0.0.1:" + utp.getEnvironment().getProperty("local.server.port")).build();
         scheduler = utp.getBean(ScheduledAnnotationBeanPostProcessor.class);
     }
 
