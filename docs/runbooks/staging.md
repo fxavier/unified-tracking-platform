@@ -6,6 +6,10 @@ holds what is particular to staging. It never holds real customers' data.
 It costs about 83 US dollars a month without tax and traffic (prices of eu-west-1 on 2026-12-24): the machine
 (`t3a.large`) 60, the database (`db.t4g.micro`) 12, and disks, address, secrets and domain records about 11.
 
+The alarms add up to 6: eight numbers at 0.30, twelve alarms at 0.10, the check from outside 1.50, and the log, 0.57 per GB.
+Amazon gives the first ten numbers, ten alarms and 5 GB of each month for free, so while nothing else in the account uses
+these, it is about 2.
+
 **Nobody runs `terraform apply` or `terraform destroy`, or changes the bootstrap stack, before the owner has approved the
 exact plan.** The files `terraform.tfvars` and `*.tfplan` stay out of git, because the repository is public.
 
@@ -33,6 +37,7 @@ You need Terraform 1.11 or later, the AWS CLI, `jq` and `openssl`.
    ```hcl
    domain         = "staging.example.com"
    platform_email = "first.administrator@example.com"
+   alarm_email    = "whoever.looks.after.utp@example.com"
    ```
 5. **Environment:** in `infrastructure/terraform/staging`:
 
@@ -43,9 +48,12 @@ You need Terraform 1.11 or later, the AWS CLI, `jq` and `openssl`.
    ```
 6. **Domain:** enter the `name_servers` that Terraform prints where the domain is registered. For a subdomain, add them there
    as `NS` records of that name. Wait until `dig NS staging.example.com` shows them. HTTPS and email need this.
-7. **Email:** a new AWS account may only send to verified addresses. Verify the ones you test with in the SES console, or
+7. **Alarms:** AWS sends two messages to `alarm_email`, one from Ireland and one from us-east-1. Open the link in both, or no
+   alarm arrives. The alarm `backup` is on until the first night's backup, and `silence` and `health` until the first
+   deployment.
+8. **Email:** a new AWS account may only send to verified addresses. Verify the ones you test with in the SES console, or
    ask there for production access.
-8. **Images:** GitHub may create the packages `utp-backend` and `utp-web` as private. Make them public in their settings, or the
+9. **Images:** GitHub may create the packages `utp-backend` and `utp-web` as private. Make them public in their settings, or the
    machine cannot download them.
 
 ## Deploy a version, or go back to one

@@ -74,4 +74,15 @@ Change it in the env file and run `deploy.sh` with the present version. Two need
 ## Logs
 
 `docker compose -p utp-production logs --since 1h backend`. Each part keeps at most 100 MB. They never contain
-coordinates, tokens or raw messages from trackers.
+coordinates, tokens, email addresses or raw messages from trackers. Keycloak therefore does not log failed sign-ins.
+
+The backend writes one JSON object per line. To read them:
+`docker compose -p utp-production logs --no-log-prefix backend | jq -r '"\(.["@timestamp"]) \(.level) \(.message)"'`
+
+Where `UTP_LOG_GROUP` is set, the backend's log also goes to Amazon CloudWatch, which keeps it for 30 days.
+
+## Alarms
+
+Every five minutes the backend writes a line that starts with `Monitoring`, with numbers about itself. On AWS, Terraform makes
+alarms from it. Elsewhere nobody is told unless something else reads these lines, and notices when they stop.
+`alarms.md` explains each alarm.
