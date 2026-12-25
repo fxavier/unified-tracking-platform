@@ -150,6 +150,9 @@ done
 # Zero also proves that both certificates can be read.
 jq -e '.certificateExpiring == 0 and .stuckEvents == 0 and .retentionMissed == 0 and (.diskFreePercent | . > 0 and . <= 100)' \
     <<< "$report" > /dev/null || { echo "FAILED: UTP reports '$report'"; exit 1; }
+for number in $(sed -nE 's/.*number = "([A-Za-z]+)".*/\1/p' "$STACK/../terraform/utp/monitoring.tf"); do
+    jq -e --arg number "$number" '.[$number] | type == "number"' <<< "$report" > /dev/null || { echo "FAILED: the alarm for $number has no number"; exit 1; }
+done
 ! compose logs --no-log-prefix backend | jq -Rr 'select(((try fromjson catch null) | type) != "object")' | grep . || { echo "FAILED: not JSON"; exit 1; }
 
 step "no coordinates, tokens or email addresses are logged"

@@ -41,7 +41,7 @@ Decisions:
 - Both percentages are of the last hour. They are counted in memory, so that nothing has to be counted in the large tables, and start again when the backend restarts.
 - If the check fails for one organization, UTP reports nothing, and the alarm for silence goes off.
 - Only the backend's log goes to CloudWatch. The others stay on the machine.
-- Keycloak no longer logs failed sign-ins, because it logged the address that was typed.
+- Keycloak no longer logs failed sign-ins, because it logged the address that was typed (ADR-0021 is corrected).
 
 Limits:
 
@@ -50,3 +50,10 @@ Limits:
 - Alarms arrive up to 10 minutes after the times in the specification, because they need two reports in a row.
 - When Traccar forwards nothing at all, about a fifth of the positions are not counted as missing, because UTP fetches them within two minutes.
 - The specification's alarm for a failed restore test belongs to the restore itself (tickets 24 and 37).
+
+2026-12-25: The first run in CI and the independent review found these points, all fixed.
+
+- The new check found a real leak: when a privacy export could not be sent, the server's log quoted the mail server's answer, and with it the administrator's address. Keycloak's answers could get there the same way. `PrivateFailures` now lets only the kind of such a failure through, for every request; it replaces the guard that invitations had. Shown by `DownloadTests.aPrivacyExportThatCannotReachEveryAdministratorIsNotKept`, `SuspensionTests.anExportThatCannotBeDeliveredIsNotKeptOrRecorded` and `LogTests.failuresOfOtherSystemsAreNotQuoted`, which all failed without it.
+- `LogWatch` took the name of a library in stack traces for a token. It now also reads what is logged while UTP starts and between two tests; such a finding fails the next test and says so.
+- A position that waited in quarantine for its tracker's assignment was counted as missing when it was stored: `MonitoringTests.aPositionThatWaitedInQuarantineWasNotMissing`.
+- `run.sh` checks that the backend reports each number that `monitoring.tf` uses.
