@@ -6,7 +6,8 @@ holds what is particular to staging. It never holds real customers' data.
 It costs about 90 US dollars a month without tax and traffic (prices of eu-west-1 on 2026-12-24): the machine
 (`t3a.large`) 60, the database (`db.t4g.micro`) 12, disks, address, secrets and domain records about 12, and the alarms up to
 6. The two buckets, for the map and for the list of removals, cost about 0.25 together, nearly all of it for looking every
-minute whether there is something new to copy. The budget counts tax, so with more than about 10% of it the 100 dollars are passed.
+minute whether there is something new to copy. The budget counts tax, so with more than about 10% of it the 100 dollars are
+passed. It leaves out credits, such as those of a new account, so it warns about what UTP uses even while AWS charges nothing.
 
 The alarms: nine numbers at 0.30, thirteen alarms at 0.10, the check from outside 1.50, and the log, 0.57 per GB.
 Amazon gives the first ten numbers, ten alarms and 5 GB of each month for free, so while nothing else in the account uses
@@ -17,7 +18,7 @@ exact plan.** The files `terraform.tfvars` and `*.tfplan` stay out of git, becau
 
 ## Once
 
-You need Terraform 1.11 or later, the AWS CLI, `jq` and `openssl`. Do all of it in one checkout of the repository: the settings,
+You need Terraform 1.11 or later, the AWS CLI, `jq`, `openssl`, and Docker to make the map. Do all of it in one checkout of the repository: the settings,
 Terraform's working files and the map (`infrastructure/map/mozambique.pmtiles`, see `map.md`) are not in git, and `deploy.sh`
 needs the last two.
 
@@ -60,6 +61,8 @@ needs the last two.
    ask there for production access.
 9. **Images:** GitHub may create the packages `utp-backend` and `utp-web` as private. Make them public in their settings, or the
    machine cannot download them.
+10. **Map:** unless `infrastructure/map/mozambique.pmtiles` is there already, make it as `map.md` says. Protomaps keeps a build for
+    about a week only, so if the default one of `extract.sh` is gone, give the date of a current one, and add it to the table in `map.md`.
 
 ## Deploy a version, or go back to one
 
