@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -50,8 +51,9 @@ class LogWatch extends AppenderBase<ILoggingEvent> {
 
     @Override
     protected void append(ILoggingEvent event) {
-        // The containers that tests start have long random names.
-        if (event.getLoggerName().startsWith("tc.") || event.getLoggerName().startsWith("org.testcontainers.")) {
+        // Not the backend: containers with long random names, and the test client, which prints a request with its token when an
+        // expectation fails, also where the test does not mind.
+        if (Stream.of("tc.", "org.testcontainers.", "org.springframework.test.").anyMatch(event.getLoggerName()::startsWith)) {
             return;
         }
         var text = event.getLoggerName() + ": " + event.getFormattedMessage() + " " + event.getKeyValuePairs() + " " + event.getMDCPropertyMap()
