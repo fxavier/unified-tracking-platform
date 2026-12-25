@@ -137,7 +137,6 @@ class RestoredDatabase implements SmartLifecycle {
     void completeList() {
         var listed = byOrganization();
         organizations.forEach(() -> removals.complete(listed.getOrDefault(Tenant.id(), List.of())));
-        removals.deleteExpiredFiles();
     }
 
     @Override

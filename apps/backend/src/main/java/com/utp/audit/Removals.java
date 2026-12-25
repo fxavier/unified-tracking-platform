@@ -200,10 +200,22 @@ public class Removals {
     @Configuration
     static class Retention {
 
-        /** Their files go by themselves. A file without its row counts as expired by then, not as a sign of a restore. */
+        /** Its file goes before its row, because a file without a row is the sign of a restored database. */
         @Bean
-        ExpiringData expiredRemovals(JdbcClient jdbc) {
-            return ExpiringData.rows(jdbc, "removal", "recorded_at < CAST(:now AS timestamptz) - interval '%d days'".formatted(KEPT.toDays()));
+        ExpiringData expiredRemovals(JdbcClient jdbc, Removals removals) {
+            var rows = ExpiringData.rows(jdbc, "removal", "recorded_at < CAST(:now AS timestamptz) - interval '%d days'".formatted(KEPT.toDays()));
+            return new ExpiringData() {
+                @Override
+                public String name() {
+                    return rows.name();
+                }
+
+                @Override
+                public int deleteBatch(Instant expired, Instant now) {
+                    removals.deleteExpiredFiles();
+                    return rows.deleteBatch(expired, now);
+                }
+            };
         }
     }
 }

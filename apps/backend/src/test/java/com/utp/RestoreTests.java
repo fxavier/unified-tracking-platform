@@ -339,6 +339,7 @@ class RestoreTests extends HttpTest {
         assertThat(written(viewer)).isTrue();
         clock.advance(Duration.ofDays(2));
         runJob("RetentionJob.run");
+        assertThat(written(viewer)).as("together with its row, or it would look like a restore").isFalse();
         runJob("RestoredDatabase.completeList");
         assertThat(written(viewer)).isFalse();
         assertThat(database().sql("SELECT count(*) FROM removal WHERE subject = ?").param(viewer.userId()).query(Integer.class).single()).isZero();
