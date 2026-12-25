@@ -157,6 +157,9 @@ belongs to a part that began while other programs kept the computer at a load of
 emails, no duplicates. To the API 3.246 / 3.577 / 3.823 s, to the map 5.560 / 7.846 / 8.146 s, 24-hour history 0.059 / 0.096 / 0.200 s of 61. The
 missed target did not happen again. Ticket 38 keeps it open until ticket 26 has measured it in staging.
 
+**After the last changes** (commit `2c68cd4`: 3 seconds instead of 5, `main` merged in, the simulator misses no failure) a run of 3 minutes with normal
+load passed: 19,080 of 19,080 stored, 10 alerts, 20 emails. It only shows that these still work and replaces no result above.
+
 ### Earlier code
 
 These runs found the defects above. Their times are not valid for the final code.
