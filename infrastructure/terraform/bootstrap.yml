@@ -16,6 +16,9 @@ Resources:
         BudgetType: COST
         TimeUnit: MONTHLY
         BudgetLimit: { Amount: !Ref MonthlyLimit, Unit: USD }
+        # AWS counts these unless told otherwise, and a new account's credits would hide what is spent until they are gone.
+        # Tax stays in.
+        CostTypes: { IncludeCredit: false, IncludeRefund: false, IncludeTax: true }
       NotificationsWithSubscribers:
         - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50 }
           Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]

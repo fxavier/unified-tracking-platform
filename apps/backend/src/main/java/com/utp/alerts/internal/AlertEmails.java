@@ -11,6 +11,7 @@ import java.util.UUID;
 import com.utp.fleet.EntityAccess;
 import com.utp.fleet.EntitySettings;
 import com.utp.geofencing.Crossings;
+import com.utp.organization.Emails;
 import com.utp.organization.IdentityProvider;
 import com.utp.organization.Organizations;
 import com.utp.organization.Tenant;
@@ -19,7 +20,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -42,13 +42,13 @@ class AlertEmails {
     private final EntitySettings entities;
     private final Crossings crossings;
     private final IdentityProvider identities;
-    private final JavaMailSender mail;
+    private final Emails emails;
     private final Clock clock;
     private final String from;
     private final String publicUrl;
 
     AlertEmails(JdbcClient jdbc, TransactionTemplate transaction, Organizations organizations, EntityAccess access,
-            EntitySettings entities, Crossings crossings, IdentityProvider identities, JavaMailSender mail, Clock clock,
+            EntitySettings entities, Crossings crossings, IdentityProvider identities, Emails emails, Clock clock,
             @Value("${utp.mail-from}") String from, @Value("${utp.public-url}") String publicUrl) {
         this.jdbc = jdbc;
         this.transaction = transaction;
@@ -57,7 +57,7 @@ class AlertEmails {
         this.entities = entities;
         this.crossings = crossings;
         this.identities = identities;
-        this.mail = mail;
+        this.emails = emails;
         this.clock = clock;
         this.from = from;
         this.publicUrl = publicUrl;
@@ -87,8 +87,9 @@ class AlertEmails {
                 }
             } catch (RuntimeException e) {
                 failed = true;
-                // Only the kind of failure: a mail server's message may quote the address.
-                log.warn("An email about alert {} was not sent: {}", alert.id(), e.getClass().getSimpleName());
+                // Only the kind of failure: another system's message may be about the person.
+                log.warn("An email about alert {} was not sent: {}", alert.id(),
+                        e instanceof Emails.NotSent ? e.getMessage() : e.getClass().getSimpleName());
             }
         }
         // Due again after a failure, unless the alert is so old that the news has lost its value.
@@ -112,7 +113,7 @@ class AlertEmails {
                     throw new IllegalStateException("Suspended meanwhile");
                 }
                 if (organizations.alertEmailRecipients().stream().anyMatch(member -> member.userId().equals(userId) && sees(member, alert))) {
-                    person.ifPresent(found -> mail.send(message(alert, found.email())));
+                    person.ifPresent(found -> emails.send(message(alert, found.email())));
                 }
             }
         });

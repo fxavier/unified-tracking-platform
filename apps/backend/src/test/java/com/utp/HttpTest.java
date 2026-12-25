@@ -20,10 +20,14 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.jayway.jsonpath.JsonPath;
 import com.utp.organization.IdentityProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -35,6 +39,8 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.scheduling.config.ScheduledTask;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -42,6 +48,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.client.RestTestClient;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
@@ -274,6 +281,37 @@ abstract class HttpTest {
     void runJob(String classAndMethod) {
         scheduler.getScheduledTasks().stream().map(ScheduledTask::getTask)
                 .filter(task -> task.toString().endsWith("." + classAndMethod)).findFirst().orElseThrow().getRunnable().run();
+    }
+
+    /** @return what one logger, or all of them with the root's name, logged meanwhile */
+    static List<ILoggingEvent> logged(String name, Runnable work) {
+        var log = new ListAppender<ILoggingEvent>();
+        log.start();
+        var logger = (Logger) LoggerFactory.getLogger(name);
+        logger.addAppender(log);
+        try {
+            work.run();
+        } finally {
+            logger.detachAppender(log);
+        }
+        return log.list;
+    }
+
+    /**
+     * Sends a refused email whose transaction then loses its connection, so that it cannot be rolled back.
+     * @return the failures that Spring then logs itself, with everything they say
+     */
+    List<String> failuresThatCannotBeUndone(Runnable sending) {
+        var owner = JdbcClient.create(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()));
+        mailbox.beforeRefusal = () -> owner.sql("""
+                SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+                WHERE datname = current_database() AND usename = 'utp_app' AND state = 'idle in transaction'
+                """).query(Boolean.class).list();
+        try {
+            return logged(TransactionTemplate.class.getName(), sending).stream().map(line -> line.getThrowableProxy().getMessage()).toList();
+        } finally {
+            mailbox.beforeRefusal = () -> { };
+        }
     }
 
     static final UUID PLATFORM_ADMINISTRATOR = UUID.randomUUID();

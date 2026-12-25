@@ -2,20 +2,21 @@ package com.utp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.ConnectException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.ResourceAccessException;
 
 /** Every test fails if the backend logged something private during it; see HttpTest. This proves that it would be noticed. */
 class LogTests extends HttpTest {
@@ -35,23 +36,24 @@ class LogTests extends HttpTest {
     /** What the mail server or Keycloak answered may name the person. UTP still says what kind of failure it was. */
     @Test
     void failuresOfOtherSystemsAreNotQuoted() {
+        theLogSays("Another system failed: BadRequest 400", () -> HttpClientErrorException.create("400 Bad Request: \"ana@example.com\"",
+                HttpStatus.BAD_REQUEST, "Bad Request", HttpHeaders.EMPTY, new byte[0], null));
+        theLogSays("Another system failed: ResourceAccessException, caused by ConnectException",
+                () -> new ResourceAccessException("GET /users?email=ana@example.com", new ConnectException("ana@example.com")));
+    }
+
+    /** @param failure makes a new one each time, because UTP calls Keycloak again after the first */
+    private void theLogSays(String expected, Supplier<RuntimeException> failure) {
         var admin = newOrganization();
         identities.afterRename = () -> {
-            throw HttpClientErrorException.create("400 Bad Request: \"ana@example.com\"", HttpStatus.BAD_REQUEST, "Bad Request",
-                    HttpHeaders.EMPTY, new byte[0], null);
+            throw failure.get();
         };
-        var log = new ListAppender<ILoggingEvent>();
-        log.start();
-        var root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
-        root.addAppender(log);
-        try {
+        var log = logged(Logger.ROOT_LOGGER_NAME, () -> {
             String path = read(patch(admin, "/organization", Map.of("name", "Other " + UUID.randomUUID())).expectStatus().isEqualTo(500), "$.path");
             assertThat(path).isEqualTo("/api/v1/organization");
-        } finally {
-            root.detachAppender(log);
-        }
-        assertThat(log.list).filteredOn(line -> line.getThrowableProxy() != null)
-                .extracting(line -> line.getThrowableProxy().getMessage()).contains("Another system failed: BadRequest 400");
+        });
+        assertThat(log).filteredOn(line -> line.getThrowableProxy() != null)
+                .extracting(line -> line.getThrowableProxy().getMessage()).contains(expected);
         assertThat(LogWatch.takeFound()).isEmpty();
     }
 

@@ -31,8 +31,8 @@ Do not start an older version than the one that wrote the list.
      customer who it is to be. UTP demands a second factor of every administrator, but this SQL does not. So, in this order:
      1. In Keycloak's console (step 7), open the person. Unless Credentials already shows "Otp", add "Configure OTP" under
         Details, Required user actions, and save. It applies when they next sign in.
-     2. End all sessions (step 7, first point), and wait 5 minutes: a sign-in from before works that long. Otherwise someone who
-        signed in since step 5 would be administrator with only a password.
+     2. End all sessions (step 7, first point), and wait 6 minutes: a sign-in from before works for 5, and UTP accepts it for
+        one more in case the clocks differ. Otherwise someone who signed in since step 5 would be administrator with only a password.
      3. Connect to the database `utp` as `utp_owner` (`UTP_DB_OWNER_PASSWORD` in `<env>`), and in one session run the following.
         The first line is needed, because without it the database shows no members. The last must answer `UPDATE 1`.
 
