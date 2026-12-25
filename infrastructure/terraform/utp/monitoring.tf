@@ -45,6 +45,7 @@ locals {
     stuck-events        = { number = "stuckEvents", what = "Events have waited for more than 10 minutes, so alerts are missing" }
     retention-missed    = { number = "retentionMissed", what = "Expired data was not deleted last night" }
     alert-emails-unsent = { number = "alertEmailsUnsent", what = "Emails about alerts cannot be delivered" }
+    removals            = { number = "removalsUnsafe", what = "What is removed would come back after a restore" }
     certificate         = { number = "certificateExpiring", what = "A certificate expires soon or cannot be read" }
     disk                = { number = "diskFreePercent", what = "The machine's disk is almost full", below = 15 }
   }

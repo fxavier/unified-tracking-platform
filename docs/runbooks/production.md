@@ -16,6 +16,11 @@ these two as well.
    tracker, and move `authority.key` to a safe place away from the server. The user with number 99 (the proxy) must be
    able to read `tracker.pem`: `chown 99 tracker.pem`.
 5. **Settings:** copy `example.env` to `/etc/utp/production.env`, run `chmod 600` on it and fill in every value.
+   For `UTP_REMOVALS_DIR`, make a directory for user 1000 only: `install -d -o 1000 -g 1000 -m 700 /var/lib/utp/removals`. UTP writes
+   there what was removed, so that it stays removed after the database is restored. **Copy the directory to another place every
+   minute**, for example with `rsync` from cron, and let that copy forget files after 30 days, not sooner. It must survive the
+   loss of this machine and of the database. Let the job `touch` the file `copied` in the directory each time it succeeds: then
+   `removalsUnsafe` in the line `Monitoring` is 1 when the copying stops.
 6. **Domain:** point it at the machine. Caddy then gets the certificate by itself, through port 443.
 7. **Images:** they are at `ghcr.io/fxavier/utp-backend` and `utp-web`. If they are private, run `docker login ghcr.io`
    with a token that may only read packages.
@@ -37,7 +42,9 @@ People see an error for less than a minute. Trackers' positions are kept by Trac
 
 This works because every migration must leave the database usable by the version before it. So a column is removed or
 renamed in two releases: first the code stops using it, and only the next release removes it. If a release broke this
-rule, restore the database instead.
+rule, restore the database instead: `restore.md`.
+
+A version from before the list of removals (migration V21) writes nothing to it. What is removed while it runs comes back if the database is restored to an earlier moment afterwards.
 
 The version before invitations (migration V18) counts people who were only invited as members, and an invited administrator as an administrator. While it runs, nobody should remove an administrator or change their role: an organization could be left without one who can sign in.
 

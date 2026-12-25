@@ -15,4 +15,5 @@
 - [ ] Positions missing since the restored moment are recovered from Traccar when Traccar still has them
 - [ ] The steps are in `docs/runbooks/` and were followed by an agent or person who did not write them
 - [ ] A failed or missing backup can be detected
+- [ ] After a restore beside the old database, Terraform manages the restored one: the setting `database` names it, and `terraform/deploy.sh` and a new machine use it. Until then the script stops when the addresses differ (ticket 37), and `restore.md` forbids replacing the machine
 - [ ] The restore test can be repeated monthly, and its temporary resources are removed afterwards

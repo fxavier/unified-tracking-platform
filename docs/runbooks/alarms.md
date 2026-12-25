@@ -27,6 +27,10 @@ Trackers keep what they record, and so does Traccar while it runs.
 whether the machine runs and passes its status checks. In the RDS console, whether the database is available. On the machine,
 `docker compose ps`.
 
+After a restore, UTP stays closed until everything that was removed is removed again: `UTP stays closed` in the backend's log, without
+`UTP opens` after it. This alarm and `silence` last until then. If it does not finish, follow "If UTP does not start" in `restore.md`.
+Never empty the list of removals or go back to an older version to get it open.
+
 **Do:** restart what stopped: `sudo docker compose -p utp-production restart <part>`. If the machine does not react, reboot it
 in the console; everything starts again by itself. If it began with a deployment, go back to the version before. If the name
 is not found, check the name servers of the domain.
@@ -111,6 +115,19 @@ only verified addresses. If Keycloak does not answer, UTP does not know the addr
 
 **Do:** correct the settings and redeploy, or ask for sending to be allowed again in the SES console. If only one person's address is
 refused, ask their organization to correct it.
+
+## removals
+
+**Means:** for more than 10 minutes, something that was removed is not in the list outside the database, or the list is not copied
+away from the machine. UTP works, and nothing is lost yet. But if the database or the machine is lost now, erased data
+and removed people come back (ADR-0022).
+
+**Check:** `A removal was not written to the list` or `Scheduled work failed for organization` in the backend's log: UTP cannot write to
+`/var/lib/utp/removals`. `sudo journalctl -t utp-removals --since -1h`: the machine cannot copy to its bucket. The alarm `disk`.
+
+**Do:** make space, or give the directory back to its user: `sudo chown -R 1000:1000 /var/lib/utp/removals`. If the bucket refuses,
+`terraform plan` shows what changed; apply it after approval. UTP and the machine then catch up by themselves within
+a minute or two. Do not restore the database before this has ended.
 
 ## certificate
 

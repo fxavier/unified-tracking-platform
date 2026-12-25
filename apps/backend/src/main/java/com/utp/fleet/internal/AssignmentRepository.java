@@ -5,13 +5,21 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.utp.audit.Removal;
+import com.utp.audit.Removals;
+import com.utp.audit.RepeatableRemoval;
 import com.utp.organization.Tenant;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 /** Uses SQL directly because JPA has no mapping for time ranges. */
 @Repository
-class AssignmentRepository {
+class AssignmentRepository implements RepeatableRemoval {
+
+    private static final String KIND = "ASSIGNMENT";
+
+    record State(Instant to) {
+    }
 
     record AssignmentView(UUID id, UUID sourceId, UUID entityId, String entityName, Instant from, Instant to) {
     }
@@ -21,8 +29,10 @@ class AssignmentRepository {
     }
 
     private final JdbcClient jdbc;
+    private final Removals removals;
 
-    AssignmentRepository(JdbcClient jdbc) {
+    AssignmentRepository(JdbcClient jdbc, Removals removals) {
+        this.removals = removals;
         this.jdbc = jdbc;
     }
 
@@ -58,11 +68,15 @@ class AssignmentRepository {
 
     /** @return false when there is no such assignment that started before {@code to} and has not ended yet */
     boolean end(UUID id, Instant to, Instant now) {
-        return jdbc.sql("""
+        var ended = jdbc.sql("""
                         UPDATE source_assignment SET valid_during = tstzrange(lower(valid_during), :to)
                         WHERE id = :id AND (upper_inf(valid_during) OR upper(valid_during) > :now) AND lower(valid_during) < :to
                         """)
                 .param("id", id).param("to", Timestamp.from(to)).param("now", Timestamp.from(now)).update() == 1;
+        if (ended) {
+            removals.record(Tenant.id(), KIND, id, new State(to));
+        }
+        return ended;
     }
 
     void endCurrentOfEntity(UUID entityId, Instant now) {
@@ -75,10 +89,30 @@ class AssignmentRepository {
 
     private void endCurrent(String column, UUID id, Instant now) {
         // An assignment that has not started yet would become empty, so it is removed instead.
-        jdbc.sql("DELETE FROM source_assignment WHERE " + column + " = ? AND lower(valid_during) >= ?")
-                .params(id, Timestamp.from(now)).update();
+        jdbc.sql("DELETE FROM source_assignment WHERE " + column + " = ? AND lower(valid_during) >= ? RETURNING id")
+                .params(id, Timestamp.from(now)).query(UUID.class).list()
+                .forEach(removed -> removals.record(Tenant.id(), KIND, removed, null));
         jdbc.sql("UPDATE source_assignment SET valid_during = tstzrange(lower(valid_during), :now) WHERE " + column
-                        + " = :id AND (upper_inf(valid_during) OR upper(valid_during) > :now)")
-                .param("id", id).param("now", Timestamp.from(now)).update();
+                        + " = :id AND (upper_inf(valid_during) OR upper(valid_during) > :now) RETURNING id")
+                .param("id", id).param("now", Timestamp.from(now)).query(UUID.class).list()
+                .forEach(ended -> removals.record(Tenant.id(), KIND, ended, new State(now)));
+    }
+
+    @Override
+    public String kind() {
+        return KIND;
+    }
+
+    @Override
+    public boolean repeat(Removal removal) {
+        var state = removals.state(removal, State.class);
+        if (state == null) {
+            return jdbc.sql("DELETE FROM source_assignment WHERE id = ?").param(removal.subject()).update() == 1;
+        }
+        return jdbc.sql("""
+                        UPDATE source_assignment SET valid_during = tstzrange(lower(valid_during), :to)
+                        WHERE id = :id AND upper(valid_during) IS DISTINCT FROM :to AND lower(valid_during) < :to
+                        """)
+                .param("id", removal.subject()).param("to", Timestamp.from(state.to())).update() == 1;
     }
 }

@@ -152,6 +152,8 @@ class ReportController {
     private String content(Kind kind, UUID entityId, Instant from, Instant to) {
         // An erasure either sees this file or has already taken what would be in it.
         locks.entity(entityId);
+        // Deleting it takes the same lock, so it may be gone by now.
+        entities.requireExisting(entityId);
         return kind == Kind.TRIPS ? exports.trips(trips(entityId, from, to)) : exports.positions(history.between(entityId, from, to));
     }
 

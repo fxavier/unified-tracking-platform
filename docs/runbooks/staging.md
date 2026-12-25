@@ -6,7 +6,7 @@ holds what is particular to staging. It never holds real customers' data.
 It costs about 83 US dollars a month without tax and traffic (prices of eu-west-1 on 2026-12-24): the machine
 (`t3a.large`) 60, the database (`db.t4g.micro`) 12, and disks, address, secrets and domain records about 11.
 
-The alarms add up to 6: eight numbers at 0.30, twelve alarms at 0.10, the check from outside 1.50, and the log, 0.57 per GB.
+The alarms add up to 6: nine numbers at 0.30, thirteen alarms at 0.10, the check from outside 1.50, and the log, 0.57 per GB.
 Amazon gives the first ten numbers, ten alarms and 5 GB of each month for free, so while nothing else in the account uses
 these, it is about 2.
 
@@ -62,6 +62,9 @@ You need Terraform 1.11 or later, the AWS CLI, `jq` and `openssl`.
 also makes the trackers' certificate, uploads the map (see `map.md`) and prepares the database. It ends by checking what is
 reachable and that the database keeps organizations apart.
 
+**After a restore, do not use it, and do not replace the machine,** until Terraform manages the restored database: UTP would go back to
+the old one. The script stops if it notices. See "After a restore on AWS" in `restore.md`.
+
 While a new database is prepared, its four passwords are in the arguments of a process on the machine, where anyone with a
 shell there can read them.
 
@@ -100,6 +103,12 @@ DROP DATABASE IF EXISTS keycloak WITH (FORCE);
 DROP DATABASE IF EXISTS traccar WITH (FORCE);
 DROP ROLE IF EXISTS utp_app, utp_owner, keycloak, traccar;
 ```
+
+## The list of removals
+
+What was removed stays removed after a restore because of the list in `/var/lib/utp/removals` on the machine (ADR-0022). The
+machine copies it every minute to the bucket `utp-staging-removals-...`, and `deploy.sh` brings it back, so a new machine has it.
+If that fails, the alarm `removals` arrives (`alarms.md`). How to restore: `restore.md`.
 
 ## Tracker certificate
 

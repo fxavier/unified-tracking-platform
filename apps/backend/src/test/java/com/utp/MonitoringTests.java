@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.security.KeyStore;
 import java.time.Duration;
 import java.time.Instant;
@@ -335,6 +336,33 @@ class MonitoringTests extends HttpTest {
 
     private static Logger logger() {
         return (Logger) LoggerFactory.getLogger("com.utp.Monitoring");
+    }
+
+    @Test
+    void removalsThatWouldNotSurviveTheDatabase() throws IOException {
+        var copied = REMOVALS.resolve("copied");
+        var admin = newOrganization();
+        assertThat(check()).containsEntry("removalsUnsafe", 0L);
+        try (var files = Files.list(REMOVALS)) {
+            for (var file : files.filter(file -> file.toString().contains(admin.organizationId().toString())).toList()) {
+                Files.delete(file);
+            }
+        }
+        assertThat(check()).as("still being written").containsEntry("removalsUnsafe", 0L);
+        after(Duration.ofMinutes(11));
+        assertThat(check()).as("not in the list").containsEntry("removalsUnsafe", 1L);
+        runJob("RestoredDatabase.completeList");
+        assertThat(check()).containsEntry("removalsUnsafe", 0L);
+
+        try {
+            Files.createFile(copied);
+            Files.setLastModifiedTime(copied, FileTime.from(clock.instant()));
+            assertThat(check()).as("just copied").containsEntry("removalsUnsafe", 0L);
+            after(Duration.ofMinutes(11));
+            assertThat(check()).as("no longer copied").containsEntry("removalsUnsafe", 1L);
+        } finally {
+            Files.delete(copied);
+        }
     }
 
     private void after(Duration time) {

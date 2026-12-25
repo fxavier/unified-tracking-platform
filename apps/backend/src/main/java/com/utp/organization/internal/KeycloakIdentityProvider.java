@@ -157,6 +157,11 @@ class KeycloakIdentityProvider implements IdentityProvider {
     }
 
     @Override
+    public void endAllSessions() {
+        admin().post().uri("/logout-all").retrieve().toBodilessEntity();
+    }
+
+    @Override
     public List<Person> members(UUID organizationId) {
         // ponytail: one page of 1000. Organizations have tens of members.
         var members = admin().get().uri("/organizations/{id}/members?max=1000", organizationId).retrieve().body(User[].class);

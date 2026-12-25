@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.UUID;
 
 import com.utp.audit.Audit;
+import com.utp.audit.Removal;
+import com.utp.audit.Removals;
+import com.utp.audit.RepeatableRemoval;
 import com.utp.fleet.EntityAccess;
 import com.utp.fleet.SourceDirectory;
 import com.utp.fleet.internal.AssignmentRepository.AssignmentView;
@@ -22,7 +25,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Transactional
-class SourceService {
+class SourceService implements RepeatableRemoval {
+
+    private static final String KIND = "SOURCE";
+
+    record State(Instant revokedAt) {
+    }
 
     private final TrackingSourceRepository sources;
     private final AssignmentRepository assignments;
@@ -31,9 +39,11 @@ class SourceService {
     private final JdbcClient jdbc;
     private final Audit audit;
     private final Clock clock;
+    private final Removals removals;
 
     SourceService(TrackingSourceRepository sources, AssignmentRepository assignments, EntityService entities,
-            EntityAccess access, JdbcClient jdbc, Audit audit, Clock clock) {
+            EntityAccess access, JdbcClient jdbc, Audit audit, Clock clock, Removals removals) {
+        this.removals = removals;
         this.access = access;
         this.sources = sources;
         this.assignments = assignments;
@@ -85,10 +95,28 @@ class SourceService {
         requireNoneHidden(id);
         source.revoke();
         assignments.endCurrentOfSource(id, clock.instant());
-        // What it records from now on is unknown to UTP, and the tracker can be registered again.
-        jdbc.sql("UPDATE source_directory SET revoked_at = ? WHERE source_id = ? AND revoked_at IS NULL")
-                .params(Timestamp.from(clock.instant()), id).update();
+        var now = clock.instant();
+        release(id, now);
+        removals.record(Tenant.id(), KIND, id, new State(now));
         record("SOURCE_REVOKED", null);
+    }
+
+    /** What it records from then on is unknown to UTP, and the tracker can be registered again. */
+    private void release(UUID id, Instant at) {
+        jdbc.sql("UPDATE source_directory SET revoked_at = ? WHERE source_id = ? AND revoked_at IS NULL")
+                .params(Timestamp.from(at), id).update();
+    }
+
+    @Override
+    public String kind() {
+        return KIND;
+    }
+
+    /** Its assignment has an entry of its own. */
+    @Override
+    public boolean repeat(Removal removal) {
+        release(removal.subject(), removals.state(removal, State.class).revokedAt());
+        return jdbc.sql("UPDATE tracking_source SET status = 'REVOKED' WHERE id = ? AND status = 'ACTIVE'").param(removal.subject()).update() == 1;
     }
 
     public UUID assign(UUID sourceId, UUID entityId, Instant from) {

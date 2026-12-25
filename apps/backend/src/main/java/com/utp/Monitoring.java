@@ -16,6 +16,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLContext;
@@ -23,6 +24,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
+import com.utp.audit.Removals;
 import com.utp.organization.Organizations;
 import com.utp.organization.Tenant;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -63,6 +65,7 @@ class Monitoring {
     private final Organizations organizations;
     private final JdbcClient jdbc;
     private final MeterRegistry metrics;
+    private final Removals removals;
     private final Clock clock;
     private final List<String> certificates;
     private final String host;
@@ -70,11 +73,12 @@ class Monitoring {
     private final Deque<Counts> history = new ArrayDeque<>(List.of(new Counts(Instant.MIN, 0, 0, 0)));
 
     /** @param certificates "host:port" of what shows a certificate to people or trackers; none in development */
-    Monitoring(Organizations organizations, JdbcClient jdbc, MeterRegistry metrics, Clock clock,
+    Monitoring(Organizations organizations, JdbcClient jdbc, MeterRegistry metrics, Removals removals, Clock clock,
             @Value("${utp.certificates}") List<String> certificates, @Value("${utp.public-url}") URI publicUrl) {
         this.organizations = organizations;
         this.jdbc = jdbc;
         this.metrics = metrics;
+        this.removals = removals;
         this.clock = clock;
         this.certificates = certificates;
         this.host = publicUrl.getHost();
@@ -85,7 +89,14 @@ class Monitoring {
         var now = clock.instant();
         int expected = jdbc.sql("SELECT count(*) FROM organization").query(Integer.class).single();
         var findings = new ArrayList<Findings>();
-        organizations.forEach(() -> findings.add(check(now)));
+        var unlisted = new ArrayList<UUID>();
+        var listed = removals.listed();
+        organizations.forEach(() -> {
+            findings.add(check(now));
+            if (removals.anyUnlisted(listed, now.minus(WAITING))) {
+                unlisted.add(Tenant.id());
+            }
+        });
         if (findings.size() < expected) {
             // The failure is in the log already. Saying nothing raises an alarm; numbers without this organization would not.
             return;
@@ -102,6 +113,7 @@ class Monitoring {
                 .param(Timestamp.from(now.minus(WAITING))).query(Integer.class).single());
         numbers.put("retentionMissed", (int) findings.stream().filter(Findings::retentionMissed).count());
         numbers.put("alertEmailsUnsent", findings.stream().mapToInt(Findings::emailsUnsent).sum());
+        numbers.put("removalsUnsafe", !unlisted.isEmpty() || removals.copyStoppedBefore(now.minus(WAITING)) ? 1 : 0);
         numbers.put("certificateExpiring", (int) certificates.stream().filter(address -> expiring(address, now)).count());
         // In a container this is the machine's disk.
         var disk = new File("/");

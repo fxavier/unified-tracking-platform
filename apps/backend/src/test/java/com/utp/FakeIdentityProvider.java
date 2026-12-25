@@ -24,6 +24,8 @@ class FakeIdentityProvider implements IdentityProvider {
     final Map<UUID, String> passwordLinks = new HashMap<>();
     /** Keycloak or its mail server is down when people are looked up, created or sent a link. */
     volatile boolean down;
+    /** How often everybody was signed out. */
+    volatile int sessionsEnded;
     /** What happens just after someone was added to an organization. */
     volatile Runnable afterAdding = () -> { };
     /** What happens between a rename in Keycloak and its answer. */
@@ -99,6 +101,12 @@ class FakeIdentityProvider implements IdentityProvider {
     @Override
     public synchronized void requireSecondFactor(UUID userId) {
         withSecondFactor.add(userId);
+    }
+
+    @Override
+    public void endAllSessions() {
+        requireUp();
+        sessionsEnded++;
     }
 
     @Override
