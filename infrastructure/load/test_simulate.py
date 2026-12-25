@@ -37,7 +37,7 @@ class Targets(unittest.TestCase):
     def test_stops_services_only_on_this_computer(self):
         said = io.StringIO()
         with contextlib.redirect_stderr(said), self.assertRaises(SystemExit) as stopped:
-            simulate.main(["https://staging.example.com", "--outage", "backend"])
+            simulate.main(["https://staging.example.com", "--outage", "backend:60"])
         self.assertEqual(stopped.exception.code, 2)
         self.assertIn("by-hand", said.getvalue())
 
@@ -120,9 +120,10 @@ def good_run(sides="OOIIIOOO", **changes):
     """One vehicle that enters at the third position and leaves at the sixth, and everything went well."""
     at = [START + 10 * i for i in range(len(sides))]
     track = [(t * 1000, SOUTH, INSIDE if side == "I" else OUTSIDE) for t, side in zip(at, sides)]
-    run = Run(emailed=["a@utp.example"])
+    run = Run()
+    run.emailed = ["a@utp.example"]
     run.names = {"v": "Sim 1"}
-    run.recorded = {"v": track}
+    run.recorded = run.route = {"v": track}
     run.stored = {"v": list(track)}
     run.alerts = [("v", "GEOFENCE_ENTERED", at[2] * 1000), ("v", "GEOFENCE_EXITED", at[5] * 1000)]
     run.mails = [("a@utp.example", "Sim 1 entrou em Zona em 15/01/2027 às 10:00."),
@@ -248,6 +249,51 @@ class Outage(unittest.TestCase):
         run = self.run_with_outage()
         run.arrivals = [(at, seconds) for at, seconds in run.arrivals if at < START + 160]
         self.assertRegex("\n".join(simulate.problems(run)), "nothing was measured after the outage")
+
+
+class Parts(unittest.TestCase):
+    """Two outages one after another: what is lost or duplicated belongs to the one during which it was recorded."""
+
+    def setUp(self):
+        self.first = good_run("OOOOOO", outage=True, failures=[(START + 20, "GET")], alerts=[], mails=[])
+        self.first.arrivals.append((START + 59, 1.0))
+        self.second = Run("db", outage=True, start=START + 120, before=self.first)
+        self.second.failures = [(START + 200, "GET")]
+        self.second.arrivals = self.second.dashboards = self.second.histories = [(START + 130, 0.1), (START + 300, 0.1)]
+        for i in range(20):
+            position = ((START + 120 + 10 * i) * 1000, SOUTH, INSIDE)
+            self.second.recorded["v"].append(position)
+            self.second.route["v"].append(position)
+        self.second.stored = {"v": list(self.second.recorded["v"])}
+        self.entered = ("v", "GEOFENCE_ENTERED", (START + 120) * 1000)
+        self.mail = ("a@utp.example", "Sim 1 entrou em Zona em 15/01/2027 às 10:02.")
+
+    def judge(self, alerts, mails):
+        for run in (self.first, self.second):
+            run.take(alerts, mails)
+        return simulate.problems(self.first), simulate.problems(self.second)
+
+    def test_a_crossing_between_them_is_noticed_in_the_second(self):
+        self.assertEqual(self.judge([self.entered], [self.mail]), ([], []))
+        self.assertEqual(self.judge([], []), ([], ["1 expected alerts are missing"]))
+
+    def test_a_loss_in_the_first_is_not_one_of_the_second(self):
+        del self.first.stored["v"][2]
+        self.assertEqual(self.judge([self.entered], [self.mail]), (["1 of 6 positions are missing"], []))
+
+    def test_a_loss_in_the_second_is_not_one_of_the_first(self):
+        del self.second.stored["v"][2]
+        self.assertEqual(self.judge([self.entered], [self.mail]), ([], ["1 of 20 positions are missing"]))
+
+    def test_duplicates_belong_to_the_second(self):
+        first, second = self.judge([self.entered] * 2, [self.mail] * 2)
+        self.assertEqual((first, second), ([], ["1 alerts are duplicated", "1 emails are duplicated or were not expected"]))
+
+    def test_which_services_and_how_long(self):
+        self.assertEqual(simulate.outage("traccar,backend:30", True), (["traccar", "backend"], 30))
+        for wrong in ("backend", "backend:", "web:30", "backend:30;ls", "--all:30", "backend db:30", ""):
+            with self.subTest(wrong), self.assertRaises(Refused):
+                simulate.outage(wrong, True)
 
 
 if __name__ == "__main__":

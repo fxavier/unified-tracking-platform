@@ -8,6 +8,8 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,6 +43,29 @@ class TrackingTests extends HttpTest {
                 .jsonPath("$.positions[0].heading").isEqualTo(0.0)
                 .jsonPath("$.positions[0].batteryPercentage").isEqualTo(77)
                 .jsonPath("$.positions[0].ignition").isEqualTo(true);
+    }
+
+    /** After a while without coverage a tracker delivers many at once, and they wait for each other. */
+    @Test
+    void membersCanLookWhileManyPositionsOfOneTrackerWait() throws Exception {
+        var ana = newOrganization();
+        var truck = trackedVehicle(ana);
+        var now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        try (var senders = Executors.newVirtualThreadPerTaskExecutor(); var other = POSTGRES.createConnection("")) {
+            var holding = other.prepareStatement("SELECT pg_advisory_lock(hashtextextended('source ' || ?, 0))");
+            holding.setString(1, truck.imei());
+            holding.execute();
+            var sent = IntStream.range(0, 30).mapToObj(i -> senders.submit(() -> report(truck, now.minusSeconds(i), -25.91, 32.61))).toList();
+            Thread.sleep(500);
+
+            get(ana, "/tracking/latest").expectStatus().isOk();
+
+            other.createStatement().execute("SELECT pg_advisory_unlock_all()");
+            for (var one : sent) {
+                one.get();
+            }
+        }
+        assertThat(HttpTest.<List<?>>read(history(ana, truck.entityId(), now.minusSeconds(60), now.plusSeconds(1), "OPERATIONS"), "$")).hasSize(30);
     }
 
     @Test

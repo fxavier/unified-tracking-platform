@@ -291,6 +291,8 @@ class Tracker:
         latitude, longitude = place_at(self.number, self.crosses, second)
         self.waiting.append((second * 1000, latitude, longitude, SPEED_KMH))
         self.run.recorded[self.entity].append((second * 1000, latitude, longitude))
+        if self.run.route is not self.run.recorded:
+            self.run.route[self.entity].append((second * 1000, latitude, longitude))
 
     def deliver(self):
         if not self.connection:
@@ -311,8 +313,8 @@ class Tracker:
         except OSError as e:
             self.run.failed(f"tracker {type(e).__name__}")
 
-    def report(self, start, end, every):
-        at = start + self.number * every / self.run.trackers
+    def report(self, start, end, every, trackers):
+        at = start + self.number * every / trackers
         while at < end:
             time.sleep(max(0, at - time.time()))
             self.record(int(at))
@@ -324,13 +326,24 @@ class Tracker:
 
 
 class Run:
-    """What was sent, what UTP has, and how long things took. Moments are in seconds, and in milliseconds in positions."""
+    """
+    One part of a simulation, with at most one outage: what was sent, what UTP has, and how long things took. Everything
+    belongs to the part in which it was recorded, however late UTP learns of it. Moments are in seconds, and in
+    milliseconds in positions and alerts.
+    """
 
-    def __init__(self, emailed=(), outage=False):
-        self.emailed, self.outage = list(emailed), outage
-        self.trackers = 0
-        self.names = {}  # of entities
+    def __init__(self, title="normal load", outage=False, start=0, before=None):
+        """before: the part before this one"""
+        self.title, self.outage, self.start, self.until = title, outage, start, math.inf
+        self.emailed = before.emailed if before else []
+        self.names = before.names if before else {}  # of entities
         self.recorded = collections.defaultdict(list)  # entity: (milliseconds, latitude, longitude)
+        # The same of all parts, because who is already in the geofence when one begins depends on the others.
+        self.route = before.route if before else self.recorded
+        if before:
+            before.until = start
+            if before.route is before.recorded:
+                before.route = self.route = collections.defaultdict(list, {entity: list(track) for entity, track in before.recorded.items()})
         self.stored = {}
         self.alerts = []  # (entity, type, milliseconds)
         self.mails = []  # (address, first line)
@@ -338,9 +351,20 @@ class Run:
         self.dashboards = []  # the same until each member's map showed it, which asks every 5 seconds
         self.histories = []  # (when, seconds)
         self.failures = []  # (when, what)
+        self.rate, self.complete_at = 0, None
 
     def failed(self, what):
         self.failures.append((time.time(), what))
+
+    def take(self, alerts, mails):
+        """Keeps those of its own part. Emails say only the minute, so parts begin with one."""
+        self.alerts = [alert for alert in alerts if self.start <= alert[2] / 1000 < self.until]
+        self.mails = []
+        for address, line in mails:
+            minute = re.search(r" em (\d\d/\d\d/\d{4} às \d\d:\d\d)\.$", line)
+            at = datetime.datetime.strptime(minute[1], "%d/%m/%Y às %H:%M").replace(tzinfo=MAPUTO).timestamp() if minute else self.start
+            if self.start <= at < self.until:
+                self.mails.append((address, line))
 
     def outage_window(self):
         """From just before the first failure until 30 seconds after the last one that has no quiet minute before it."""
@@ -411,7 +435,8 @@ def problems(run):
     def certain(at):
         return not start - 20 <= at / 1000 <= end + 30
 
-    expected = {(entity, *crossing) for entity, track in run.recorded.items() for crossing in crossings(track)}
+    expected = {(entity, *crossing) for entity, track in run.route.items() for crossing in crossings(track)
+                if run.start <= crossing[1] / 1000 < run.until}
     duplicated, previous = 0, {}
     for entity, kind, at in sorted(run.alerts, key=lambda alert: alert[2]):
         if kind in KINDS:
@@ -540,11 +565,11 @@ def use(member, run, first_seen, lock, day_entities, stop):
         next_map, next_history = max(next_map, time.monotonic()), max(next_history, time.monotonic())
 
 
-def interrupt(services, after, duration):
-    """Stops services of the local environment and starts them again."""
+def interrupt(services, duration):
+    """Stops services of the local environment after a minute, and starts them again."""
     def compose(*command):
         subprocess.run(["docker", "compose", "-p", "utp", *command, *services], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(after)
+    time.sleep(60)
     say(f"stopping {' and '.join(services)}")
     compose("stop")
     try:
@@ -606,32 +631,38 @@ def prepare(place, options, run, run_id, context, mailbox):
     return admin, members, trackers
 
 
+def outage(text, local):
+    """@return the services to stop, none when somebody else does it, and for how many seconds"""
+    if text == "by-hand":
+        return [], 0
+    if not local:
+        raise Refused("services are stopped only on this computer. Use --outage by-hand and stop them yourself")
+    match = re.fullmatch(r"((?:backend|traccar|db|keycloak)(?:,(?:backend|traccar|db|keycloak))*):(\d+)", text)
+    if not match:
+        raise Refused(f"{text!r} is not SERVICES:SECONDS, with services from backend, traccar, db and keycloak")
+    return match[1].split(","), int(match[2])
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("target", nargs="?", default="http://localhost:8080", help="http://localhost[:port] or https://staging.<domain>")
     parser.add_argument("--trackers", type=int, default=100, help="at most 999")
     parser.add_argument("--members", type=int, default=20)
     parser.add_argument("--every", type=int, default=10, help="seconds between two positions of a tracker")
-    parser.add_argument("--minutes", type=float, default=10, help="length of the measurement")
+    parser.add_argument("--minutes", type=float, default=10, help="length of the measurement without an outage, or with one by hand")
     parser.add_argument("--day-histories", type=int, default=2, help="how many trackers first deliver the 24 hours before, for the history")
-    parser.add_argument("--outage", metavar="SERVICES", help="services to stop meanwhile, such as backend or traccar,backend; by-hand when you do it")
-    parser.add_argument("--after", type=float, default=60, help="seconds until the services stop")
-    parser.add_argument("--for", type=float, default=180, dest="duration", help="seconds until they start again")
+    parser.add_argument("--outage", action="append", metavar="SERVICES:SECONDS", default=[],
+                        help="measure an outage instead: these services stop after a minute, for so long, such as backend:300 or "
+                             "traccar,backend:30, or by-hand when you do it. Repeat it for one after another")
     parser.add_argument("--authority", help="authority.pem of the trackers' certificate, for staging")
     parser.add_argument("--platform-email", default="platform@utp.local")
     options = parser.parse_args(arguments)
     try:
         place = target(options.target)
         local = place.scheme == "http"
-        if options.outage and options.outage != "by-hand" and not local:
-            raise Refused("services are stopped only on this computer. Use --outage by-hand and stop them yourself")
-        services = [] if options.outage in (None, "by-hand") else options.outage.split(",")
-        if not set(services) <= {"backend", "traccar", "db", "keycloak"}:
-            raise Refused("only backend, traccar, db and keycloak can be stopped")
+        outages = [outage(text, local) for text in options.outage]
         if not (1 <= options.trackers <= 999 and options.members >= 2 and options.every >= 1 and 1 <= options.day_histories <= options.trackers - options.trackers // 10 - 1):
             raise Refused("needs 1 to 999 trackers, 2 members, and between 1 day history and one for each tracker that does not cross the geofence")
-        if services and options.after + options.duration + 60 >= options.minutes * 60:
-            raise Refused("the run must go on for more than a minute after the services start again")
         if not local and not options.authority:
             raise Refused("staging needs --authority, because its trackers use encryption")
         # Of the local environment, unless the environment has others. Not options, which other users of the computer can read.
@@ -642,7 +673,7 @@ def main(arguments=None):
         options.platform_key = base64.b32decode(key + "=" * (-len(key) % 8)) if key else None
         context = None if local else ssl.create_default_context(cafile=options.authority)
         patiently(lambda: confirm(place))
-        return simulate(place, options, services, context)
+        return simulate(place, options, outages or [None], context)
     except (Refused, ValueError) as e:
         parser.error(str(e))
     except (Failed, OSError) as e:
@@ -650,29 +681,56 @@ def main(arguments=None):
         return 1
 
 
-def simulate(place, options, services, context):
+def simulate(place, options, outages, context):
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))  # Still through "finally" below.
     run_id = f"sim-{int(time.time())}"
-    run = Run(outage=bool(options.outage))
-    run.trackers = options.trackers
     mailbox = Mailbox(run_id)
     mailbox.messages("to:nobody")  # Fails now rather than after the first invitation.
     say(f"preparing organization {run_id}")
+    began = int(time.time())
+    run = Run(start=began - 25 * 3600)
     admin, members, trackers = prepare(place, options, run, run_id, context, mailbox)
     try:
-        return measure(options, services, run, admin, members, trackers, mailbox)
+        deliver_day(options, run, admin, trackers)
+        parts = []
+        for services_and_duration in outages:
+            measure(options, services_and_duration, run, admin, members, trackers, mailbox)
+            parts.append(run)
+            if not everything_arrived(run):
+                break
+            if len(parts) < len(outages):
+                start = (int(time.time()) // 60 + 1) * 60
+                time.sleep(start - time.time())
+                run = Run(start=start, before=run)
+        return verdict(options, outages, parts, admin, trackers, mailbox)
     finally:
         # Otherwise they would raise an offline alert each, hours later.
         for tracker in trackers:
             patiently(lambda: admin.api(f"/sources/{tracker.source}/revoke", method="POST"))
 
 
-def measure(options, services, run, admin, members, trackers, mailbox):
-    began = int(time.time())
-    beginning = began - 25 * 3600
-    of_day = trackers[-options.day_histories:]
+def look(run, admin, trackers, mailbox, alerts=None):
+    """Asks UTP and the mailbox what they have of this part. Of positions only what was not complete yet."""
     for tracker in trackers:
-        admin.api(f"/sources/{tracker.source}/assignments", {"entityId": tracker.entity, "from": instant(beginning)})
+        if tracker.entity not in run.stored or missing_positions(run, tracker.entity):
+            run.stored[tracker.entity] = patiently(
+                lambda: track_of(admin, tracker.entity, run.start, min(run.until, time.time() + 60)))
+    if mailbox:
+        patiently(mailbox.collect)
+        run.take(patiently(lambda: all_alerts(admin)), mailbox.alerts)
+
+
+def everything_arrived(run):
+    return not any(missing_positions(run, entity) for entity in run.recorded) and email_differences(run)[1] == 0
+
+
+def deliver_day(options, run, admin, trackers):
+    """
+    A whole day at the same interval for some trackers. Traccar forwards all that it receives at once, so each portion
+    waits for the one before, except its last position. Traccar holds each for 3 seconds in case an older one follows.
+    """
+    for tracker in trackers:
+        admin.api(f"/sources/{tracker.source}/assignments", {"entityId": tracker.entity, "from": instant(run.start)})
 
     def until_accepted(tracker):
         for attempt in range(60):
@@ -685,58 +743,61 @@ def measure(options, services, run, admin, members, trackers, mailbox):
     together(until_accepted, trackers)
     say(f"Traccar accepts all {len(trackers)} trackers")
 
-    def check_positions():
-        """@return how many are missing. Asks only about those that were incomplete."""
-        for tracker in trackers:
-            if tracker.entity not in run.stored or missing_positions(run, tracker.entity):
-                run.stored[tracker.entity] = patiently(lambda: track_of(admin, tracker.entity, beginning, time.time() + 60))
-        return sum(missing_positions(run, tracker.entity).total() for tracker in trackers)
-
-    # A whole day at the same interval. Traccar forwards all that it receives at once, so each part waits for the one before,
-    # except its last position. Traccar holds each for 3 seconds in case an older one follows.
-    def deliver_day():
-        length = 300 // len(of_day) * options.every
-        for part in range(began - 86400, began, length):
-            seconds = range(part, min(part + length, began), options.every)
-            for tracker in of_day:
-                for second in seconds:
-                    tracker.record(second)
-                tracker.deliver()
-            for _ in range(600):
-                latest = {p["entityId"]: milliseconds(p["recordedAt"]) for p in patiently(lambda: admin.api("/tracking/latest").json())["positions"]}
-                if all(latest.get(tracker.entity, 0) > (seconds[-1] - 2 * options.every) * 1000 for tracker in of_day):
-                    break
-                time.sleep(0.1)
-    if of_day:
-        before = time.monotonic()
-        deliver_day()
-        for _ in range(120):
-            if check_positions() == 0:
+    of_day = trackers[-options.day_histories:]
+    before, now = time.monotonic(), int(time.time())
+    length = 300 // len(of_day) * options.every
+    for portion in range(now - 86400, now, length):
+        seconds = range(portion, min(portion + length, now), options.every)
+        for tracker in of_day:
+            for second in seconds:
+                tracker.record(second)
+            tracker.deliver()
+        for _ in range(600):
+            latest = {p["entityId"]: milliseconds(p["recordedAt"]) for p in patiently(lambda: admin.api("/tracking/latest").json())["positions"]}
+            if all(latest.get(tracker.entity, 0) > (seconds[-1] - 2 * options.every) * 1000 for tracker in of_day):
                 break
-            time.sleep(10)
-        else:
-            raise Failed("the day before the measurement did not arrive")
-        say(f"{len(of_day)} trackers have delivered 24 hours of positions, in {time.monotonic() - before:.0f} s")
+            time.sleep(0.1)
+    for _ in range(120):
+        look(run, admin, of_day, None)
+        if everything_arrived(run):
+            break
+        time.sleep(10)
+    else:
+        raise Failed("the day before the measurement did not arrive")
+    say(f"{len(of_day)} trackers have delivered 24 hours of positions, in {time.monotonic() - before:.0f} s")
 
+
+def measure(options, outage, run, admin, members, trackers, mailbox):
+    """One part, until UTP has everything of it."""
+    services, duration = outage or ([], 0)
+    run.outage = outage is not None
+    if run.outage:
+        run.title = f"{' and '.join(services)} stopped for {duration} s" if services else "outage by hand"
+    # Three minutes after the services start again show whether things are normal then.
+    length = 60 + duration + 180 if services else options.minutes * 60
     start = math.ceil(time.time()) + 1
-    end = start + options.minutes * 60
+    end = start + length
     stop = threading.Event()
     first_seen, lock = set(), threading.Lock()
-    threads = [threading.Thread(target=tracker.report, args=(start, end, options.every), daemon=True) for tracker in trackers]
-    threads += [threading.Thread(target=use, args=(member, run, first_seen, lock, [t.entity for t in of_day], stop), daemon=True) for member in members]
+    threads = []
+    for tracker in trackers:
+        tracker.run = run
+        threads.append(threading.Thread(target=tracker.report, args=(start, end, options.every, options.trackers), daemon=True))
+    day_entities = [tracker.entity for tracker in trackers[-options.day_histories:]]
+    threads += [threading.Thread(target=use, args=(member, run, first_seen, lock, day_entities, stop), daemon=True) for member in members]
     if services:
-        threads.append(threading.Thread(target=interrupt, args=(services, options.after, options.duration)))
-    say(f"{len(trackers)} trackers report every {options.every} s and {len(members)} members look, for {options.minutes:g} minutes")
+        threads.append(threading.Thread(target=interrupt, args=(services, duration)))
+    say(f"{run.title}: {len(trackers)} trackers report every {options.every} s and {len(members)} members look, for {length / 60:g} minutes")
+    sent_before = sum(map(len, run.recorded.values()))
     for thread in threads:
         thread.start()
-    sent_before = sum(map(len, run.recorded.values()))
     while time.time() < end:
         time.sleep(min(20, max(0, end - time.time())))
         patiently(mailbox.collect)
     stop.set()
     for thread in threads:
         thread.join()
-    sent = sum(map(len, run.recorded.values()))
+    run.rate = (sum(map(len, run.recorded.values())) - sent_before) / length
 
     say("no more positions. Waiting until all are stored")
     for tracker in trackers:
@@ -745,45 +806,60 @@ def measure(options, services, run, admin, members, trackers, mailbox):
                 break
             tracker.try_to_deliver()
             time.sleep(0 if not tracker.waiting else 3)
-    # Reconciliation runs every 10 minutes, and must have run after an outage before duplicates can be excluded.
-    # Without one, a minute and a half covers the events and emails that are handed over again.
-    quiet = max(time.time() + 90, run.outage_window()[1] + 660)
-    give_up = quiet + 900
-    complete_at = None
+    # Reconciliation runs every 10 minutes, and emails that failed are tried again after 5.
+    give_up = time.time() + 1500
     while True:
-        missing = check_positions()
-        if missing == 0 and complete_at is None:
-            complete_at = time.time()
-            say("every position is stored")
-        run.alerts = patiently(lambda: all_alerts(admin))
-        patiently(mailbox.collect)
-        run.mails = mailbox.alerts
-        if time.time() > quiet and (missing == 0 and email_differences(run)[1] == 0 or time.time() > give_up):
+        look(run, admin, trackers, mailbox)
+        if everything_arrived(run):
+            run.complete_at = time.time()
+            say("every position is stored, and every alert has its emails")
+            break
+        if time.time() > give_up:
+            say("not everything arrived")
             break
         time.sleep(10)
-    # Once more all of them, because what is duplicated may have come after the first look.
-    run.stored = {}
-    check_positions()
-    report(run, sent, sent - sent_before, options, complete_at)
-    found = problems(run)
-    for problem in found:
-        print("FAILED:", problem)
-    print("PASSED" if not found else "NOT PASSED")
-    return 1 if found else 0
 
 
-def report(run, sent, live, options, complete_at):
+def verdict(options, outages, parts, admin, trackers, mailbox):
+    """Looks at every part once more, because what is duplicated may have come long after the first look."""
+    # One reconciliation must have run after the last outage. Without one, a minute and a half covers the events and
+    # emails that are handed over again.
+    quiet = max(time.time() + 90, *(run.outage_window()[1] + 660 for run in parts))
+    say(f"looking for duplicates until {time.strftime('%H:%M', time.localtime(quiet))}")
+    while time.time() < quiet:
+        time.sleep(min(20, max(0, quiet - time.time())))
+        patiently(mailbox.collect)
+    passed = len(parts) == len(outages)
+    for run in parts:
+        run.stored = {}
+        look(run, admin, trackers, mailbox)
+        print(f"\n{run.title}")
+        report(run)
+        found = problems(run)
+        for problem in found:
+            print("FAILED:", problem)
+        passed = passed and not found
+    if len(parts) < len(outages):
+        print(f"\nFAILED: {len(outages) - len(parts)} outages were not tried, because one did not end well")
+    print("\nPASSED" if passed else "\nNOT PASSED")
+    return 0 if passed else 1
+
+
+def report(run):
     start, end = run.outage_window()
-    print(f"positions   {sent} recorded, {sum(map(len, run.stored.values()))} stored; {live} during the measurement, {live / options.minutes / 60:.1f} per second")
-    print(f"alerts      {len(run.alerts)}, and {len(run.mails)} emails to {len(run.emailed)} members")
+    print(f"positions     {sum(map(len, run.recorded.values()))} recorded, {sum(map(len, run.stored.values()))} stored; {run.rate:.1f} per second")
+    print(f"alerts        {len(run.alerts)}, and {len(run.mails)} emails to {len(run.emailed)} members")
     for name, measured in (("to the API", run.arrivals), ("to the map", run.dashboards), ("24 h history", run.histories)):
         judged = run.outside(measured)
         if judged:
             print(f"{name:14}p50 {percentile(judged, 50):.3f} s, p95 {percentile(judged):.3f} s, slowest {max(judged):.3f} s, of {len(judged)}"
                   + (f" ({len(measured) - len(judged)} during the outage not judged)" if len(judged) < len(measured) else ""))
+    if run.failures:
+        kinds = collections.Counter(what for _, what in run.failures).most_common(6)
+        print(f"failures      {len(run.failures)}: " + ", ".join(f"{count} {what}" for what, count in kinds))
     if run.outage and end > start:
-        print(f"outage      noticed for {end - start - 40:.0f} s; {len(run.failures)} requests or deliveries failed"
-              + (f"; everything was stored at most {complete_at - end + 30:.0f} s after it" if complete_at else ""))
+        print(f"outage        noticed for {end - start - 40:.0f} s"
+              + (f"; everything was there at most {run.complete_at - end + 30:.0f} s after it" if run.complete_at else ""))
 
 
 if __name__ == "__main__":
