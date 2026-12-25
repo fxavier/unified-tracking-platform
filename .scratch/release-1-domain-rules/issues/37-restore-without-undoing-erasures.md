@@ -32,6 +32,8 @@ What can still be lost, or has to be done by hand:
 
 While UTP is closed it does not report, so the alarms `health` and `silence` go off. A new alarm, `removals`, says when the list is no longer written or copied.
 
-Checked: all 260 backend tests pass, and so does `terraform test`. The new step in `run.sh` has not run to its end anywhere yet: on the developer's computer Keycloak did not start in time, long before that step. CI is its first real run.
+Checked: all backend tests, `terraform test`, and `run.sh` with its new step, which passed in CI.
 
 The rehearsal in `docs/runbooks/restore.md` was followed once by its author, in a browser, on volumes of its own. That found a fault in the code and a wrong step, both corrected. **Open:** someone who did not write the steps has to follow them. Its step 6 replaces the development databases and Traccar's data, and step 11 drops the old ones, so use other volumes if those matter.
+
+After the review: a setting that is saved while a suspension is being stored no longer records the organization as active; an entry that arrives late no longer undoes a newer change; and when nothing was removed since the restored moment UTP cannot tell that it was restored, so the operator always ends the sessions in Keycloak. On AWS, `terraform/deploy.sh` stops after a restore instead of going back to the old database. Ticket 24 has to make Terraform manage the restored one.

@@ -62,6 +62,9 @@ You need Terraform 1.11 or later, the AWS CLI, `jq` and `openssl`.
 also makes the trackers' certificate, uploads the map (see `map.md`) and prepares the database. It ends by checking what is
 reachable and that the database keeps organizations apart.
 
+**After a restore, do not use it, and do not replace the machine,** until Terraform manages the restored database: UTP would go back to
+the old one. The script stops if it notices. See "After a restore on AWS" in `restore.md`.
+
 While a new database is prepared, its four passwords are in the arguments of a process on the machine, where anyone with a
 shell there can read them.
 

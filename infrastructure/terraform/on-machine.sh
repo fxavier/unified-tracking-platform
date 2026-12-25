@@ -18,6 +18,13 @@ secret() { aws secretsmanager get-secret-value --secret-id "$(setting "$1")" --q
 stack=$(secret stack_secret)
 password() { jq -er ".$1" <<< "$stack"; }
 
+# After a restore UTP uses another database than Terraform knows (docs/runbooks/restore.md). Never go back to the old one unnoticed.
+present=$(sed -nE 's|^UTP_DB_URL=jdbc:postgresql://([^:/?]+).*|\1|p' "$ENV_FILE" 2> /dev/null || true)
+if [ -n "$present" ] && [ "$present" != "$(setting database)" ]; then
+    echo "UTP uses the database $present, but $SETTINGS names $(setting database). Nothing was changed. Follow \"After a restore on AWS\" in docs/runbooks/restore.md." >&2
+    exit 1
+fi
+
 curl -sf "https://truststore.pki.rds.amazonaws.com/$AWS_DEFAULT_REGION/$AWS_DEFAULT_REGION-bundle.pem" -o "$ETC/database-ca.pem"
 secret certificate_secret > "$ETC/tracker.pem"
 chown 99 "$ETC/tracker.pem" # The proxy's user.

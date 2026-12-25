@@ -239,6 +239,10 @@ eventually "the restore was not noticed" closed; sleep 5
 [ "$(members)" = admin@example.com ] || fail "the member is back in Keycloak"
 answers 403 "$(api viewer GET /entities)" > /dev/null
 answers 200 "$(api admin GET /entities)" > /dev/null
+# What the runbook says for an organization without an administrator. Without the first line it would find nobody.
+promoted=$(docker exec -e PGPASSWORD="$OWNER" utp-production-test-db psql -h 127.0.0.1 -U utp_owner -d utp -AtX \
+    -c "SELECT set_config('app.tenant_id', '$ORGANIZATION', false)" -c "UPDATE member SET role = 'ADMIN', all_entities = true WHERE invited_until IS NULL")
+[ "$(tail -1 <<< "$promoted")" = "UPDATE 1" ] || fail "the runbook cannot make an administrator: $promoted"
 [[ "$(in_utp)" != *$erased* ]] || fail "the erased position is back"
 eventually "the position that Traccar has was not recovered: $(in_utp)" utp_is "$kept"
 eventually "the erased position stays in Traccar" traccar_is "$kept"

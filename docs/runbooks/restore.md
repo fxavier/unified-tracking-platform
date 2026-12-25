@@ -20,24 +20,43 @@ Do not start an older version than the one that wrote the list.
 3. **Restore the server** to the last good moment, beside the old one. Do not touch the old one: it may still be needed. With
    dumps instead of a managed server, see "Restoring dumps".
 4. **Point UTP to it:** change the host in `UTP_DB_URL`, `UTP_KEYCLOAK_DB_URL` and `UTP_TRACCAR_DB_URL` in `<env>`. The passwords
-   are those of the restored moment.
+   are those of the restored moment. **On AWS, do not use `terraform/deploy.sh` from here on: see "After a restore on AWS".**
 5. **Start:** `infrastructure/production/deploy.sh <env> <version>`. This is the command that removes everything again. It ends
    by itself when UTP is open. It gives up after some minutes; if UTP was still working, run it again.
 6. **Read what it did:** `docker compose -p utp-production logs --no-log-prefix backend | jq -r '"\(.["@timestamp"]) \(.message)"' |
    grep -E "removals|administrator"`. It must say how many removals the
    database lacked, the time of the last one, and that all of them are done again. If it says nothing, the database lacked
-   none. Compare with step 2: the times must agree.
+   none, and nobody was signed out: do step 7 all the same. Compare with step 2: the times must agree.
    - `Organization ... has no administrator`: whoever became one after the restored moment was not a member yet. Agree with the
-     customer who it is to be, and as the database's administrator run
-     `UPDATE member SET role = 'ADMIN', all_entities = true WHERE organization_id = '...' AND user_id = '...'`.
-7. **Repeat what was changed directly in Keycloak** since the restored moment (`production.md` says how to open its console):
-   disabled accounts, platform administrators, second factors that were reset.
+     customer who it is to be. Connect to the database `utp` as `utp_owner` (`UTP_DB_OWNER_PASSWORD` in `<env>`), and in one session
+     run the following. The first line is needed, because without it the database shows no members. The last must answer `UPDATE 1`.
+
+     ```sql
+     SELECT set_config('app.tenant_id', '<organization>', false);
+     SELECT user_id, role FROM member WHERE invited_until IS NULL;
+     UPDATE member SET role = 'ADMIN', all_entities = true WHERE user_id = '<person>' AND invited_until IS NULL;
+     ```
+7. **In Keycloak's console** (`production.md` says how to open it), choose the realm `utp`:
+   - Always end all sessions: Sessions, Action, "Sign out all active sessions". Someone who signed out since the restored moment,
+     perhaps because their phone was stolen, is signed in again there. UTP does this by itself only when it found removals to repeat.
+   - Repeat what was changed directly there since the restored moment: disabled accounts, platform administrators, second
+     factors that were reset.
 8. **Tell people:** they have to sign in again. Whoever changed their password since the restored moment has the old one again
    and must change it once more. Whatever they added since has to be entered again, trackers that were moved to another vehicle
    above all.
 9. **Look:** the map shows new positions within a few minutes. Positions that Traccar has and UTP lacked arrive with the
    next reconciliation, within 10 minutes. What trackers sent between the restored moment and step 1 is gone, because Traccar
    lost it too.
+
+## After a restore on AWS
+
+Terraform still knows only the old database. `terraform/deploy.sh` writes `/etc/utp/production.env` anew with the address in the setting
+`/utp-<environment>/settings`, so it would bring UTP back to the old database, with everything that was removed. It therefore stops
+while the two differ. A new machine has no such file yet and cannot notice: **do not replace the machine either.**
+
+Until Terraform manages the restored database (ticket 24), deploy on the machine itself, with the files of the version that runs:
+`/opt/utp/<version>/infrastructure/production/deploy.sh /etc/utp/production.env <version>`. Do not change the setting by hand,
+because the next `terraform apply` would put the old address back.
 
 ## If UTP does not start
 
