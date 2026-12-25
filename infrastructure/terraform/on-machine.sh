@@ -41,6 +41,8 @@ UTP_SMTP_PORT=587
 UTP_MAIL_FROM=$(setting mail_from)
 UTP_MAP_DIR=$ETC/map
 UTP_TRACKER_PEM=$ETC/tracker.pem
+UTP_LOG_GROUP=$(jq -r '.log_group // empty' <<< "$settings")
+UTP_LOG_REGION=$AWS_DEFAULT_REGION
 ENV
 } > "$ENV_FILE"
 

@@ -17,7 +17,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
@@ -91,12 +90,7 @@ class Invitations {
         if (account.withoutPassword()) {
             identities.sendPasswordLink(account.id(), key == null ? link : link + "&key=" + key);
         } else {
-            try {
-                mail.send(message(organizationName, email, link));
-            } catch (MailException e) {
-                // Only the kind of failure: a mail server's message may quote the address, and this one is logged.
-                throw new IllegalStateException("The invitation was not sent: " + e.getClass().getSimpleName());
-            }
+            mail.send(message(organizationName, email, link));
         }
         return new Invitation(account.id(), key, email, firstName + " " + lastName, role,
                 allEntities || role == Role.ADMIN);

@@ -1,0 +1,13 @@
+# Used by deploy.sh together with compose.yml where UTP_LOG_GROUP is set, that is on machines that Terraform made. Only the
+# backend's log leaves the machine: the alarms need nothing else. `docker compose logs` still works.
+services:
+  backend:
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${UTP_LOG_REGION:?UTP_LOG_REGION is missing}
+        awslogs-group: ${UTP_LOG_GROUP}
+        awslogs-stream: backend
+        # UTP must not wait when CloudWatch does not answer.
+        mode: non-blocking
+        max-buffer-size: 4m
