@@ -32,6 +32,8 @@ class TraccarSync {
     private static final Duration OVERLAP_WHEN_DEEP = Duration.ofHours(25);
     private static final Duration TRACCAR_KEEPS = Duration.ofDays(14);
     private static final int BATCH = 500;
+    /** Traccar tries again by itself. While UTP restarts it needs about this long, and what it still delivers is not missing. */
+    private static final Duration FORWARDING_TAKES = Duration.ofMinutes(2);
 
     private final TraccarClient traccar;
     private final SourceDirectory sources;
@@ -39,10 +41,12 @@ class TraccarSync {
     private final JdbcClient jdbc;
     private final Clock clock;
     private final Counter recovered;
+    private final Counter missing;
 
     TraccarSync(TraccarClient traccar, SourceDirectory sources, PositionIngestion ingestion, JdbcClient jdbc, Clock clock,
             MeterRegistry metrics) {
         this.recovered = metrics.counter("utp.positions.recovered");
+        this.missing = metrics.counter("utp.positions.missing");
         this.traccar = traccar;
         this.sources = sources;
         this.ingestion = ingestion;
@@ -113,7 +117,12 @@ class TraccarSync {
                     .map(position -> position.toIncoming(uniqueId))
                     .sorted(Comparator.comparing(IncomingPosition::recordedAt)).toList();
             for (int i = 0; i < positions.size(); i += BATCH) {
-                found += ingestion.ingest(positions.subList(i, Math.min(i + BATCH, positions.size())));
+                var fresh = ingestion.ingest(positions.subList(i, Math.min(i + BATCH, positions.size())));
+                found += fresh.size();
+                missing.increment(Tenant.callAs(source.get().organizationId(), () -> fresh.stream()
+                        .filter(position -> position.reportedAt().isBefore(to.minus(FORWARDING_TAKES)))
+                        // Forwarded, but its tracker was assigned only later.
+                        .filter(position -> !ingestion.wasQuarantined(source.get().sourceId(), position)).count()));
             }
         }
         if (found > 0) {
