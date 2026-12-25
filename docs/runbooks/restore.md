@@ -108,8 +108,9 @@ keeps its data in a volume, not on the database server.
    done
    docker run --rm -v utp_traccar:/data -v /tmp/utp-restore:/backup alpine sh -c 'rm -rf /data/* && tar xf /backup/traccar.tar -C /data'
    ```
-7. **See that it stays closed.** Without Keycloak it cannot finish: `docker compose up -d --no-deps web backend`, and after a minute
-   `docker compose logs backend | grep "stays closed"` finds a line, and <http://localhost:8080/api/v1/me> does not answer (502).
+7. **See that it stays closed.** Without Keycloak it cannot finish. `docker compose up -d --no-deps web backend` must fail with
+   `dependency backend failed to start`. `docker compose logs backend | grep "stays closed"` finds a line, and
+   <http://localhost:8080> does not answer.
 8. **Start:** `docker compose up --wait`, then `docker compose logs backend | grep -i "removals"`. It says that all are done again.
 9. **Check:** sign in as the administrator, which you have to do again. The second person is not under Membros, and when they sign
    in they belong to no organization. The erased vehicle has no position on the map and no history; the other one has. Auditoria
