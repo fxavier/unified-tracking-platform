@@ -23,6 +23,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import com.utp.audit.Removals;
+import com.utp.organization.Tenant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -339,6 +341,19 @@ class RestoreTests extends HttpTest {
         get(viewer, "/entities").expectStatus().isForbidden();
         get(kept, "/entities").expectStatus().isOk();
         get(admin, "/members").expectStatus().isOk();
+    }
+
+    @Test
+    void whatCannotBeWrittenLeavesNothingBehind() throws IOException {
+        var admin = newOrganization();
+        // Something is in the way, so that writing fails at the very end.
+        var file = files().getFirst();
+        Files.delete(file);
+        Files.createDirectory(file);
+
+        assertThatThrownBy(() -> Tenant.runAs(admin.organizationId(), () -> utp.getBean(Removals.class).complete(List.of())))
+                .isInstanceOf(UncheckedIOException.class);
+        assertThat(files()).noneMatch(left -> left.toString().endsWith(".tmp"));
     }
 
     @Test

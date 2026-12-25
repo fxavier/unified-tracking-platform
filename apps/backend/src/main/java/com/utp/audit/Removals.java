@@ -220,14 +220,19 @@ public class Removals {
         // Its own, because the job and the request that made the change may write the same entry at once.
         var unfinished = directory.resolve(name + "." + UUID.randomUUID() + ".tmp");
         try {
-            try (var file = FileChannel.open(unfinished, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
-                var content = ByteBuffer.wrap(json.writeValueAsString(removal).getBytes(StandardCharsets.UTF_8));
-                while (content.hasRemaining()) {
-                    file.write(content);
+            try {
+                try (var file = FileChannel.open(unfinished, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+                    var content = ByteBuffer.wrap(json.writeValueAsString(removal).getBytes(StandardCharsets.UTF_8));
+                    while (content.hasRemaining()) {
+                        file.write(content);
+                    }
+                    file.force(true);
                 }
-                file.force(true);
+                Files.move(unfinished, directory.resolve(name), StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                // Gone already if all went well. On a full disk every retry would leave another one.
+                Files.deleteIfExists(unfinished);
             }
-            Files.move(unfinished, directory.resolve(name), StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
