@@ -15,3 +15,7 @@
 - [ ] No duplicate alert or email appears during recovery
 - [ ] The simulator can be run again with one command, and only against staging or local
 - [ ] Results, machine size and limits found are recorded in `docs/`. A missed target becomes a new ticket; targets are not changed
+
+## Comments
+
+2026-12-25: The command is `infrastructure/load/simulate.py` (ticket 35), and `docs/capacity.md` says what staging needs for it. Look closely at the database outage: Traccar shares the server with UTP there, and confirms positions that it cannot store. If it also restarts meanwhile, they are lost.

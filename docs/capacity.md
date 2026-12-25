@@ -107,5 +107,61 @@ Other programs were in use, and the computer was often short of memory.
 
 All runs: 100 trackers every 10 seconds (10 positions per second), 20 members, two histories of 24 hours. Times are p50 / p95 / slowest.
 
-RESULTS
+| Target of §5, 95th percentile | Under |
+|---|---|
+| Traccar's receipt to the API | 10 s |
+| Traccar's receipt to the map | 10 s |
+| 24-hour history | 500 ms |
+
+### Final code (commit `2ecac3b`)
+
+**Normal load for 10 minutes**, 16:30 to 16:40: passed.
+
+| | Result | Target |
+|---|---|---|
+| Positions sent / stored | 23,280 / 23,280 (17,280 of them of the day before) | none missing |
+| Alerts / emails to 2 members | 36 / 72 | none missing or duplicated |
+| To the API, 5,871 times | 3.216 / 3.994 / 4.290 s | p95 under 10 s: met |
+| To the map, 116,896 times | 5.528 / 7.784 / 8.298 s | p95 under 10 s: met |
+| 24-hour history, 200 requests | 0.062 / 0.155 / 0.615 s | p95 under 500 ms: met |
+| Failed requests | none | none |
+
+UTP used 0.22 of one processor on average. The computer's load was between 6 and 17.
+
+**Three outages, one after another**, 15:45 to 16:21. In every one: nothing lost, nothing duplicated.
+
+| | UTP stopped for 5 min | Traccar and UTP stopped for 30 s | Database stopped for 1 min |
+|---|---|---|---|
+| Length with load | 9 min | 4.5 min | 5 min |
+| Positions sent / stored | 22,680 / 22,680 | 2,700 / 2,700 | 3,000 / 3,000 |
+| Alerts / emails to 2 members | 11 / 22 | 21 / 42 | 19 / 38 |
+| Everything stored after the load ended | 3 s | 2 s | 1 s |
+| Failed requests of members, all during the outage | 1,688 | 353 | 284 |
+| To the API | 3.295 / 3.985 / 4.401 s | 3.245 / 3.826 / 4.144 s | 3.220 / 3.897 / 4.218 s |
+| To the map | 5.579 / 7.868 / 8.749 s | 5.521 / 7.806 / 8.137 s | 5.512 / 7.797 / 8.180 s |
+| 24-hour history | 0.222 / **1.792 (not met)** / 2.294 s, of 44 | 0.075 / 0.152 / 0.240 s, of 53 | 0.058 / 0.129 / 0.175 s, of 60 |
+
+The first column's positions include 17,280 of the day before. Times during an outage are not judged. The missed history target
+belongs to a part that began while other programs kept the computer at a load of 116; the others had 5 to 55.
+
+**UTP stopped for 5 minutes, repeated** on the same commit at a load of 4 to 11, 16:51 to 17:09: passed. 22,680 of 22,680 stored, 16 alerts, 32
+emails, no duplicates. To the API 3.246 / 3.577 / 3.823 s, to the map 5.560 / 7.846 / 8.146 s, 24-hour history 0.059 / 0.096 / 0.200 s of 61. The
+missed target did not happen again, so there is no ticket for it. On a busy computer it can.
+
+### Earlier code
+
+These runs found the defects above. Their times are not valid for the final code.
+
+| Run | Commit | Result |
+|---|---|---|
+| 10:05, 10 min, normal | `ad297c5` | 23,280 of 23,280 stored, no duplicates. To the API 3.2 / 5.0 / 22.1 s, to the map 5.7 / 8.0 / 33.3 s, history 0.30 / **4.15 (not met)** / 16.3 s. 41 requests of members failed |
+| 12:42, 10 min, normal | `fe86a4e` | 23,280 of 23,280 stored, 36 alerts, 72 emails, no duplicates. To the API 3.2 / 3.6 / 4.1 s, to the map 5.5 / 7.8 / 9.4 s, history 0.07 / 0.15 / 1.8 s. Not passed: the simulator used 20 connections that had been closed |
+| 13:04, outages | `5658695` | UTP stopped: all stored. Traccar restarted: **35 of 2,680 lost** |
+| 14:12, outages | `bc2038b` | UTP stopped: all stored. Traccar restarted: **2 lost** (the local H2) |
+
+## Limits of these results
+
+- Ten minutes of load, not an hour. Longer effects (memory, table size, reconciliation of an hour) are not covered.
+- How a machine with 2 processors behaves is not known.
+- Stopping the machine, and an outage of the database that Traccar shares, were not tried.
 
