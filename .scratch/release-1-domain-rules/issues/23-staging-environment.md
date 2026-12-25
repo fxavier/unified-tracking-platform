@@ -15,7 +15,7 @@
 - [ ] The three open points above are decided and recorded here, without account numbers or keys
 - [ ] Terraform state is remote, encrypted and locked, and is never in git
 - [x] One set of modules serves staging and production. The region and sizes are variables
-- [ ] The environment has one virtual machine, PostgreSQL 18 with PostGIS on RDS with separate databases and users for UTP, Keycloak and Traccar, and private S3 buckets for exports and the map
+- [ ] The environment has one virtual machine, PostgreSQL 18 with PostGIS on RDS with separate databases and users for UTP, Keycloak and Traccar, and a private S3 bucket for the map
 - [x] The database is not reachable from the internet, storage is encrypted, and administration uses no open SSH port
 - [ ] The application's database role is not a superuser, owns no table and cannot bypass row-level security. The isolation tests' checks pass against RDS
 - [ ] Secrets are in AWS's secret store, and no long-lived AWS key is in GitHub
@@ -32,3 +32,5 @@
 2026-12-24: There is no bucket for exports, unlike the criterion above, because exports are stored in the database since ticket 09 and it would stay empty. To be confirmed by the user.
 
 2026-12-24: Ready: the Terraform code, `deploy.sh` and the runbook, with fixes after review. `check-database.sql` now makes the same policy checks as `TenantIsolationTests`, proven on a local PostGIS. The two ticked criteria are shown by the code and `terraform test` alone; there is no production root module yet. Waiting for the AWS account (profile, budget stack, state bucket, apply, checks against RDS, second plan) and for the domain (HTTPS, email, sign-in, live map, test position).
+
+2026-12-25: Decided by the user: there is no bucket for exports, because they are stored in the database. The criterion above is changed accordingly. Still open: the AWS profile and the domain.
